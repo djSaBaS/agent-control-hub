@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Widget de escritorio para Windows (`agent-control-widget`). Ver `docs/widget.md`.
 - Especificación funcional ampliada del producto.
 - GitHub Copilot añadido como plataforma independiente.
 - Configuración validada para activar, monitorizar, mostrar y limitar plataformas.

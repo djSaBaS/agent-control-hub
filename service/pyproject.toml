@@ -28,6 +28,7 @@ dev = [
 
 [project.scripts]
 agent-control = "agent_control_hub.main:run"
+agent-control-widget = "agent_control_hub.widget:run"
 
 [tool.setuptools.packages.find]
 where = ["src"]
