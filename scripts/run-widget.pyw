@@ -22,12 +22,24 @@ def run() -> None:
         # normal exit codes, while CREATE_NO_WINDOW suppresses its console.
         python = Path(sys.executable).with_name("python.exe")
         config = service / "config.codex-preview.json"
+        # Una configuración personal opcional sobrevive a descargar otro ZIP.
+        app_data = os.environ.get("LOCALAPPDATA")
+        if app_data:
+            local_config = Path(app_data) / "AgentControlHub" / "widget.local.json"
+            if local_config.is_file():
+                config = local_config
         with tempfile.TemporaryDirectory(prefix="agent-control-widget-") as workdir:
             snapshot = Path(workdir) / "snapshot.json"
             process = subprocess.Popen(
                 [
-                    str(python), "-m", "agent_control_hub.main",
-                    "--config", str(config), "--output", str(snapshot),
+                    str(python),
+                    "-m",
+                    "agent_control_hub.main",
+                    "--config",
+                    str(config),
+                    "--output",
+                    str(snapshot),
+                    "--quiet",
                 ],
                 cwd=service,
                 stdin=subprocess.DEVNULL,
@@ -36,7 +48,8 @@ def run() -> None:
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
             try:
-                Widget(root, snapshot).refresh()
+                widget = Widget(root, snapshot)
+                widget.refresh()
                 root.deiconify()
 
                 def check_worker() -> None:
@@ -44,13 +57,10 @@ def run() -> None:
                     if code is None:
                         root.after(1000, check_worker)
                         return
-                    messagebox.showerror(
-                        "Agent Control Hub",
-                        f"El servicio se ha detenido (codigo {code}). "
-                        "Consulta la guia del widget para diagnosticarlo.",
-                        parent=root,
-                    )
-                    root.destroy()
+                    # No cerrar ni descartar la última captura por un fallo
+                    # del servicio. El widget marcará la cuota como antigua.
+                    widget.worker_error = f"Servicio detenido (código {code})."
+                    widget.draw()
 
                 root.after(1000, check_worker)
                 root.mainloop()

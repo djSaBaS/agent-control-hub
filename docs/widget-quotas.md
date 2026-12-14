@@ -1,7 +1,7 @@
 # Cuotas opcionales del widget
 
-Estas fuentes están desactivadas salvo que las habilites en la sección `platforms`
-de tu configuración local. No guardes allí tokens, y no subas a GitHub informes
+La vista previa de Windows muestra las cuatro plataformas. En otras configuraciones,
+habilita las fuentes opcionales en la sección `platforms`. No guardes allí tokens, y no subas a GitHub informes
 de facturación ni respuestas reales de las herramientas.
 
 - **Gemini / Antigravity**: añade `"antigravity": {"enabled": true}`. Requiere

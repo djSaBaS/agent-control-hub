@@ -56,3 +56,12 @@ def test_antigravity_diagnostic_and_explicit_executable(
     found = asyncio.run(AntigravityAdapter(executable).collect())
     assert found.weekly_remaining_pct == 100
     assert calls == [str(executable)]
+
+
+def test_windows_preview_keeps_all_four_platforms_in_a_new_zip() -> None:
+    from agent_control_hub.adapter_factory import build_adapter_selection
+    from agent_control_hub.config import load_settings
+
+    config = Path(__file__).resolve().parents[1] / "config.codex-preview.json"
+    selection = build_adapter_selection(load_settings(config))
+    assert selection.visible_platform_ids == {"codex", "hermes", "antigravity", "copilot"}

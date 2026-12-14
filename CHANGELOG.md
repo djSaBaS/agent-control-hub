@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Widget: conserva los cuatro paneles en cada ZIP, separa presencia de cuota y mantiene visible el diagnóstico si el servicio se detiene.
+
 - Widget: colores por cuota real y diagnósticos de las fuentes Gemini y Copilot.
 
 - Widget: integración opcional de la CLI oficial de Antigravity e importación local de créditos consumidos de Copilot.

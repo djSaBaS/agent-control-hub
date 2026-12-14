@@ -28,3 +28,13 @@ def test_cli_writes_valid_snapshot_file(
     assert payload["platforms"]
     assert not (output_path.parent / ".snapshot.json.tmp").exists()
     assert json.loads(capsys.readouterr().out)["type"] == "snapshot"
+
+
+def test_widget_quiet_mode_never_prints_snapshot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output_path = tmp_path / "snapshot.json"
+    args = build_parser().parse_args(["--once", "--mock", "--quiet", "--output", str(output_path)])
+    assert main(args) == 0
+    assert json.loads(output_path.read_text(encoding="utf-8"))["type"] == "snapshot"
+    assert capsys.readouterr().out == ""

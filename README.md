@@ -155,4 +155,4 @@ CoreS3 SE es el candidato preferente para una pequeña serie comercial, acompañ
 Apache License 2.0. Consulta [LICENSE](LICENSE).
 
 Para ampliar el widget, consulta [las cuotas opcionales de Gemini y Copilot](docs/widget-quotas.md).
-El indicador distingue cuota agotada, disponible y sin datos vigentes.
+El color de la cuota distingue agotada, disponible y sin datos vigentes. Una bolita separada indica si se detecta la aplicación en Windows.

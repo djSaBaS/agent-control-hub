@@ -43,12 +43,12 @@ def test_quota_status_ignores_activity_and_stale_values() -> None:
     platform = snapshot.platforms[0]
     platform.rolling_remaining_pct = 84
     lines = widget.build_lines(snapshot, False, NOW)
-    assert lines[0][1] == widget.QUOTA_EXHAUSTED
+    assert lines[0][1] == widget.MUTED
     assert lines[1] == ("   Agotada · ventana 84% · semana 0%", widget.QUOTA_EXHAUSTED)
 
     platform.weekly_remaining_pct = 65
     lines = widget.build_lines(snapshot, False, NOW)
-    assert lines[0][1] == widget.QUOTA_AVAILABLE
+    assert lines[1][1] == widget.QUOTA_AVAILABLE
     assert "Disponible" in lines[1][0]
 
     lines = widget.build_lines(snapshot, False, NOW + timedelta(seconds=42))
@@ -84,3 +84,18 @@ def test_codex_uses_unrounded_quota_and_honors_stale_metadata() -> None:
         "   Cuota sin actualizar",
         widget.MUTED,
     )
+
+
+def test_process_presence_is_independent_of_quota_and_worker() -> None:
+    snapshot = widget.DeviceSnapshot.model_validate_json(SAMPLE)
+    running = frozenset({"codex.exe"})
+    lines = widget.build_lines(snapshot, True, NOW, running)
+    assert lines[0] == ("● Codex  [working]", widget.QUOTA_AVAILABLE)
+    assert lines[1][1] == widget.QUOTA_EXHAUSTED
+    assert ("   Aplicación: abierta", widget.MUTED) in lines
+
+    lines = widget.build_lines(snapshot, True, NOW, frozenset(), worker_stopped=True)
+    assert lines[0] == ("● Codex  [working]", widget.MUTED)
+    assert lines[1] == ("   Cuota sin actualizar", widget.MUTED)
+    assert ("   Aplicación: no detectada", widget.MUTED) in lines
+    assert widget.build_lines(snapshot, False, NOW)[0][0].startswith("○ ")

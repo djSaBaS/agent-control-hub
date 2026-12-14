@@ -13,11 +13,14 @@ El widget solo lee un archivo local: no abre puertos ni usa credenciales.
 import argparse
 import os
 import tkinter as tk
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 
 from agent_control_hub.models import DeviceSnapshot, PlatformSnapshot
+from agent_control_hub.widget_presence import application_is_open, read_windows_processes
 
 # --- 1. Configuración ---------------------------------------------------------
 REFRESH_MS = 2000
@@ -114,7 +117,13 @@ def _detail(platform: PlatformSnapshot) -> list[Line]:
     return lines
 
 
-def build_lines(snapshot: DeviceSnapshot | None, expanded: bool, now: datetime) -> list[Line]:
+def build_lines(
+    snapshot: DeviceSnapshot | None,
+    expanded: bool,
+    now: datetime,
+    processes: frozenset[str] | None = None,
+    worker_stopped: bool = False,
+) -> list[Line]:
     """Convierte el snapshot en las líneas que dibuja la ventana."""
 
     if snapshot is None:
@@ -128,10 +137,19 @@ def build_lines(snapshot: DeviceSnapshot | None, expanded: bool, now: datetime) 
         lines.append((f"⚠ Datos antiguos ({duration})", WARNING))
 
     for platform in snapshot.platforms:
-        quota, color = _quota(platform, stale)
-        lines.append((f"● {platform.display_name}  [{platform.status.value}]", color))
+        quota, color = _quota(platform, stale or worker_stopped)
+        opened = application_is_open(platform.platform_id, processes)
+        dot = "○" if opened is None else "●"
+        lines.append(
+            (
+                f"{dot} {platform.display_name}  [{platform.status.value}]",
+                QUOTA_AVAILABLE if opened else MUTED,
+            )
+        )
         lines.append((f"   {quota}", color))
         if expanded:
+            presence = {True: "abierta", False: "no detectada", None: "sin comprobar"}
+            lines.append((f"   Aplicación: {presence[opened]}", MUTED))
             lines += _detail(platform)
 
     if expanded:
@@ -155,6 +173,11 @@ class Widget:
         self.press = (0, 0)
         self.origin = (0, 0)
         self.dragged = False
+        self.worker_error: str | None = None
+        self.processes: frozenset[str] | None = None
+        self._presence_pool = ThreadPoolExecutor(max_workers=1) if os.name == "nt" else None
+        self._presence_result: Future[frozenset[str] | None] | None = None
+        self._next_presence = 0.0
 
         root.overrideredirect(True)
         root.attributes("-topmost", True)
@@ -167,19 +190,47 @@ class Widget:
         root.bind("<B1-Motion>", self.on_drag)
         root.bind("<ButtonRelease-1>", self.on_release)
         root.bind("<Button-3>", lambda _event: root.destroy())
+        root.bind("<Destroy>", self._stop_presence)
+
+    def _stop_presence(self, event: "tk.Event[tk.Misc]") -> None:
+        """Cierra el monitor únicamente al destruir la ventana raíz."""
+
+        if event.widget is self.root and self._presence_pool is not None:
+            self._presence_pool.shutdown(wait=False, cancel_futures=True)
+
+    def _refresh_presence(self) -> None:
+        """Actualiza nombres en segundo plano, sin bloquear Tkinter."""
+
+        if self._presence_pool is None:
+            return
+        if self._presence_result is not None and self._presence_result.done():
+            self.processes = self._presence_result.result()
+            self._presence_result = None
+        if self._presence_result is None and monotonic() >= self._next_presence:
+            self._presence_result = self._presence_pool.submit(read_windows_processes)
+            self._next_presence = monotonic() + 10
 
     def refresh(self) -> None:
         """Relee el archivo y programa la siguiente lectura."""
 
         # Si una lectura falla se conserva la anterior; el aviso de antigüedad la delata.
         self.snapshot = load_snapshot(self.path) or self.snapshot
+        self._refresh_presence()
         self.draw()
         self.root.after(REFRESH_MS, self.refresh)
 
     def draw(self) -> None:
         """Redibuja solo cuando cambia el contenido, para evitar parpadeos."""
 
-        lines = build_lines(self.snapshot, self.expanded, datetime.now(UTC))
+        lines = build_lines(
+            self.snapshot,
+            self.expanded,
+            datetime.now(UTC),
+            self.processes,
+            worker_stopped=self.worker_error is not None,
+        )
+        if self.worker_error is not None:
+            lines.insert(0, (self.worker_error, WARNING))
         if lines == self.shown:
             return
         self.shown = lines
@@ -188,8 +239,14 @@ class Widget:
         # Separador invisible que fija el ancho de la ventana.
         tk.Frame(self.frame, width=WIDTH_PX, height=0, bg=BACKGROUND).pack()
         for text, color in lines:
+            parent = self.frame
+            if text.startswith(("● ", "○ ")):
+                parent = tk.Frame(self.frame, bg=BACKGROUND)
+                parent.pack(fill="x")
+                tk.Label(parent, text=text[0], fg=color, bg=BACKGROUND).pack(side="left")
+                text, color = text[2:], TEXT
             tk.Label(
-                self.frame,
+                parent,
                 text=text,
                 fg=color,
                 bg=BACKGROUND,
