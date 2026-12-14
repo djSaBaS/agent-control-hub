@@ -78,3 +78,24 @@ Solo se guarda la cifra de `Current context`, nunca el texto copiado. Si la lín
 no está (por ejemplo justo después de compactar), se elimina la lectura previa.
 Haz la importación solo con la salida que elegiste copiar. El widget no instala
 complementos, no consulta saldos por endpoints privados ni usa cookies.
+
+## Cursor y Runway
+
+En **⚙ → Proveedores opcionales**, activa solo los que utilices.
+
+- **Cursor** detecta `cursor.exe` en Windows. En el detalle, **Abrir panel** lleva
+  al [panel oficial de Cursor](https://cursor.com/dashboard). En macOS la
+  presencia queda sin comprobar mientras no haya detección nativa. No lee la
+  cuota de la cuenta personal ni pide una clave de administración de equipo.
+- **Runway API** consulta el saldo de la organización API, no los créditos de la
+  suscripción web. Configura `RUNWAYML_API_SECRET` en el entorno local desde el
+  que arrancas el widget, usando tu gestor de secretos o el entorno de tu
+  terminal. No pegues la clave en el chat, en estos archivos ni en el repositorio.
+  Vuelve a abrir el widget y activa **Runway API**. El modo demo no consulta la
+  cuenta, y el proceso de monitorización de los demás agentes no recibe la clave.
+
+Runway consulta únicamente [el saldo de la organización](https://docs.dev.runwayml.com/api/#get-organization-information)
+aproximadamente cada cinco minutos y nunca genera vídeo ni compra créditos.
+Si el saldo llega a cero, muestra un aviso rojo; si se pierde la lectura,
+muestra el diagnóstico, no «0 créditos». Los créditos son un saldo absoluto,
+no un porcentaje ni una ventana con reinicio. No hay entrada manual de saldo.

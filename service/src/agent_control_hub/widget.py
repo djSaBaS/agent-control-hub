@@ -24,6 +24,14 @@ from agent_control_hub.widget_preferences import (
     save_preferences,
 )
 from agent_control_hub.widget_presence import EXECUTABLES, read_windows_processes
+from agent_control_hub.widget_provider_balances import (
+    PROVIDER_NAMES,
+    RUNWAY_KEY_ENV,
+    RUNWAY_POLL_SECONDS,
+    RUNWAY_STALE_SECONDS,
+    RunwayBalance,
+    fetch_runway_balance,
+)
 from agent_control_hub.widget_statusline import NAMES, read_statuslines
 from agent_control_hub.widget_style import Metrics
 from agent_control_hub.widget_view import Dashboard, make_dashboard
@@ -53,7 +61,14 @@ def load_snapshot(path: Path) -> DeviceSnapshot | None:
 class Widget:
     """Una línea en reposo, tarjetas breves y detalles por agente."""
 
-    def __init__(self, root: tk.Tk, path: Path, preference_file: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        path: Path,
+        preference_file: Path | None = None,
+        *,
+        allow_online: bool = True,
+    ) -> None:
         self.root, self.path = root, path
         families = {family.casefold() for family in font.families(root)}
         if "segoe ui" not in families:
@@ -65,6 +80,13 @@ class Widget:
         self.worker_error: str | None = None
         self.processes: frozenset[str] | None = None
         self.pool = ThreadPoolExecutor(max_workers=2)
+        # Only the widget receives this credential; it is never in the snapshots.
+        self._runway_secret = os.environ.pop(RUNWAY_KEY_ENV, "") if allow_online else ""
+        self._online = allow_online
+        self._runway_result: Future[RunwayBalance] | None = None
+        self._runway = RunwayBalance()
+        self._runway_next = 0.0
+        self._runway_checked = 0.0
         self._presence_result: Future[frozenset[str] | None] | None = None
         self._snapshot_result: Future[DeviceSnapshot | None] | None = None
         self._metrics_result: Future[tuple[PlatformSnapshot, ...]] | None = None
@@ -211,8 +233,26 @@ class Widget:
             self._metrics_result = None
         if self._metrics_result is None:
             self._metrics_result = self.pool.submit(read_statuslines, datetime.now(UTC))
+        self._refresh_runway()
         self.draw()
         self.root.after(REFRESH_MS, self.refresh)
+
+    def _refresh_runway(self) -> None:
+        now = monotonic()
+        enabled = self._online and "runway" in self.preferences.optional_providers
+        if self._runway_result is not None and self._runway_result.done():
+            result, self._runway_result = self._runway_result.result(), None
+            if enabled:
+                self._runway, self._runway_checked = result, now
+        if not enabled:
+            self._runway = RunwayBalance(status="Consulta desactivada")
+        elif not self._runway_secret:
+            self._runway = RunwayBalance(status="Falta la clave API en el entorno local")
+        elif self._runway_result is None and now >= self._runway_next:
+            self._runway_result = self.pool.submit(fetch_runway_balance, self._runway_secret)
+            self._runway_next = now + RUNWAY_POLL_SECONDS
+        if self._runway.credits is not None and now - self._runway_checked > RUNWAY_STALE_SECONDS:
+            self._runway = RunwayBalance(status="Saldo API sin actualizar")
 
     def draw(self) -> None:
         """Reconcilia por plataforma; no destruye las tarjetas si cambia una cuota."""
@@ -234,6 +274,9 @@ class Widget:
                     generated_at=datetime.now(UTC),
                     platforms=list(platforms.values()),
                 )
+        extras = self.preferences.optional_providers if self._online else ()
+        if extras and snapshot is None:
+            snapshot = DeviceSnapshot(generated_at=datetime.now(UTC))
         model = make_dashboard(
             snapshot,
             datetime.now(UTC),
@@ -241,6 +284,8 @@ class Widget:
             self.worker_error,
             self.preferences.hidden_agents,
             frozenset(row.platform_id for row in self._metrics),
+            extras,
+            self._runway,
         )
         if self.model is not None and self.model.all_closed != model.all_closed:
             self.list_override = None
@@ -340,7 +385,7 @@ class Widget:
         panel.attributes("-topmost", self.preferences.topmost)
         group = ttk.Frame(panel, padding=14)
         group.pack(fill="both", expand=True)
-        choices = dict.fromkeys(EXECUTABLES)
+        choices = dict.fromkeys(key for key in EXECUTABLES if key not in PROVIDER_NAMES)
         names = {
             "codex": "OpenAI Codex",
             "hermes": "Hermes Agent",
@@ -357,6 +402,16 @@ class Widget:
             option = tk.BooleanVar(panel, value=key not in self.preferences.hidden_agents)
             values[key] = option
             ttk.Checkbutton(group, text=names.get(key, key), variable=option).pack(anchor="w")
+        ttk.Label(group, text="Proveedores opcionales").pack(anchor="w", pady=(8, 4))
+        optional = {}
+        for key, name in PROVIDER_NAMES.items():
+            option = tk.BooleanVar(panel, value=key in self.preferences.optional_providers)
+            optional[key] = option
+            control = ttk.Checkbutton(group, text=name, variable=option)
+            if not self._online:
+                control.state(["disabled"])
+            control.pack(anchor="w")
+
         motion = tk.BooleanVar(panel, value=self.preferences.pulse_alerts)
         ttk.Checkbutton(group, text="Animar el icono al avisar", variable=motion).pack(
             anchor="w", pady=6
@@ -367,6 +422,10 @@ class Widget:
             old.update(key for key, option in values.items() if not option.get())
             self.preferences.hidden_agents = tuple(sorted(old))
             self.preferences.pulse_alerts = motion.get()
+            self.preferences.optional_providers = tuple(
+                key for key, option in optional.items() if option.get()
+            )
+            self._refresh_runway()
             self._save()
             self.draw()
             if self.model and not motion.get() and self._pulse_job is not None:

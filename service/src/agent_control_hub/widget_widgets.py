@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import tkinter as tk
+import webbrowser
 from collections.abc import Callable
 from typing import Any
 
 from agent_control_hub import widget_style as s
+from agent_control_hub.widget_provider_balances import PROVIDER_PANELS
 from agent_control_hub.widget_style import Metrics
 from agent_control_hub.widget_view import PRESENCE, CardView, Quota, markdown_spans
 
@@ -302,6 +304,18 @@ class AgentCard(tk.Canvas):
                 "Ver resultado",
                 self._show_result,
                 "Abrir el último resultado disponible",
+            ).pack(anchor="w", pady=(5, 0))
+        if model.key in PROVIDER_PANELS:
+            url = PROVIDER_PANELS[model.key]
+
+            def open_panel() -> None:
+                webbrowser.open_new_tab(url)
+
+            button(
+                self.details,
+                "Abrir panel",
+                open_panel,
+                "Abrir la página oficial del proveedor",
             ).pack(anchor="w", pady=(5, 0))
         self._wrap_details()
 

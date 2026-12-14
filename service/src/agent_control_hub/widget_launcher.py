@@ -12,6 +12,7 @@ from tkinter import messagebox
 
 from agent_control_hub.widget import Widget
 from agent_control_hub.widget_preferences import application_data
+from agent_control_hub.widget_provider_balances import RUNWAY_KEY_ENV
 
 
 def config_for(service: Path, personal_dir: Path) -> Path:
@@ -62,13 +63,16 @@ def run(repo_root: Path) -> None:
             process = subprocess.Popen(
                 worker_args(python, snapshot, config=config, demo=demo),
                 cwd=service,
+                env={
+                    key: value for key, value in os.environ.items() if key.upper() != RUNWAY_KEY_ENV
+                },
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             try:
-                widget = Widget(root, snapshot)
+                widget = Widget(root, snapshot, allow_online=not demo)
                 widget.refresh()
                 root.deiconify()
 

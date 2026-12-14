@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Widget: Cursor opcional con detección Windows y enlace oficial; Runway opcional con saldo
+  de la API por consulta HTTPS de solo lectura y aviso al agotarse. No hay saldos manuales.
+
 - Widget: alertas independientes de cuota agotada y contexto al 80 %, icono con dos pulsos
   opcionales, tarjetas compactas al cerrar la aplicación y selección local de agentes.
 - Widget: exportación voluntaria desde la línea de estado oficial de Claude Code y Qwen Code,

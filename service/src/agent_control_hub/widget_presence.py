@@ -9,6 +9,7 @@ from ctypes import wintypes
 # la extensión Copilot estén abiertos.
 EXECUTABLES = {
     "codex": frozenset({"codex.exe"}),
+    "cursor": frozenset({"cursor.exe"}),
     "claude": frozenset({"claude.exe"}),
     "qwen-code": frozenset({"qwen.exe"}),
     "hermes": frozenset({"hermes.exe"}),

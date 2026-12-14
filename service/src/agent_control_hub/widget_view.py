@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from agent_control_hub import widget_style as style
 from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot
 from agent_control_hub.widget_presence import application_is_open
+from agent_control_hub.widget_provider_balances import PROVIDER_NAMES, RunwayBalance
 
 STALE_SECONDS = 30
 STATUS = {
@@ -112,6 +113,7 @@ class CardView:
     details: tuple[tuple[str, str], ...]
     result: str
     severity: int = 0
+    web_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,8 @@ class Dashboard:
 
     @property
     def all_closed(self) -> bool:
-        return bool(self.cards) and not self.warning and all(c.present is False for c in self.cards)
+        desktop = tuple(c for c in self.cards if not c.web_only)
+        return bool(desktop) and not self.warning and all(c.present is False for c in desktop)
 
 
 def _quotas(platform: PlatformSnapshot) -> tuple[Quota, ...]:
@@ -237,6 +240,8 @@ def make_dashboard(
     worker_error: str | None = None,
     hidden_agents: tuple[str, ...] = (),
     live_metric_ids: frozenset[str] = frozenset(),
+    optional_providers: tuple[str, ...] = (),
+    runway: RunwayBalance | None = None,
 ) -> Dashboard:
     if snapshot is None:
         return Dashboard((), "Sin captura", worker_error or "Esperando datos del servicio…")
@@ -302,14 +307,58 @@ def make_dashboard(
                 2 if exhausted else 1 if context_warning else 0,
             )
         )
-    known = sum(c.present is not None for c in cards)
-    opened = sum(c.present is True for c in cards)
+    if "cursor" in optional_providers:
+        present = application_is_open("cursor", processes)
+        cards.append(
+            CardView(
+                "cursor",
+                PROVIDER_NAMES["cursor"],
+                present,
+                PRESENCE[present],
+                style.GREEN if present else style.MUTED,
+                (),
+                "Cuota personal: consulta el panel",
+                "",
+                (("Cuota", "No hay una lectura automática para la cuenta personal"),),
+                "",
+            )
+        )
+    if "runway" in optional_providers:
+        runway = runway or RunwayBalance()
+        status = runway.status
+        balance = runway.credits
+        text = (
+            f"Créditos API: {balance:,.8f}".rstrip("0").rstrip(".")
+            if balance is not None
+            else status
+        )
+        if balance is not None and 0 < balance < 0.00000001:
+            text = "Créditos API: <0.00000001"
+        cards.append(
+            CardView(
+                "runway",
+                PROVIDER_NAMES["runway"],
+                None,
+                "Saldo API",
+                style.BLUE if balance is not None else style.MUTED,
+                (),
+                text,
+                "Créditos API agotados" if balance == 0 else "",
+                (("Origen", "Organización API de Runway, no suscripción web"), ("Estado", status)),
+                "",
+                2 if balance == 0 else 0,
+                web_only=True,
+            )
+        )
+    desktop = [card for card in cards if not card.web_only]
+    known = sum(c.present is not None for c in desktop)
+    opened = sum(c.present is True for c in desktop)
     count_text = (
         "Presencia sin comprobar"
         if not known
-        else f"{opened} de {len(cards)} abiertas"
-        if known == len(cards)
-        else f"{opened} detectadas · {len(cards) - known} sin comprobar"
+        else f"{opened} de {len(desktop)} abiertas"
+        if known == len(desktop)
+        else f"{opened} detectadas · {len(desktop) - known} sin comprobar"
     )
     if not cards:
         count_text = "No hay agentes visibles"

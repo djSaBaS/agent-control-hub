@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from agent_control_hub import widget_style as style
+from agent_control_hub.widget_provider_balances import PROVIDER_NAMES
 
 
 @dataclass
@@ -20,6 +21,7 @@ class Preferences:
     topmost: bool = True
     hidden_agents: tuple[str, ...] = ()
     pulse_alerts: bool = True
+    optional_providers: tuple[str, ...] = ()
 
 
 def application_data() -> Path:
@@ -53,6 +55,7 @@ def load_preferences(path: Path) -> Preferences:
         height = _int(data.get("height"), style.MIN_HEIGHT, style.MAX_HEIGHT, style.DEFAULT_HEIGHT)
         pinned = data.get("topmost")
         hidden = data.get("hidden_agents")
+        optional = data.get("optional_providers")
         return Preferences(
             x=_int(data.get("x"), -32768, 32768, None),
             y=_int(data.get("y"), -32768, 32768, None),
@@ -65,6 +68,9 @@ def load_preferences(path: Path) -> Preferences:
             if isinstance(hidden, list)
             else (),
             pulse_alerts=data.get("pulse_alerts") is not False,
+            optional_providers=tuple(
+                key for key in PROVIDER_NAMES if isinstance(optional, list) and key in optional
+            ),
         )
     except (OSError, ValueError):
         return Preferences()
