@@ -53,18 +53,18 @@ jobs:
     steps:
       # Descarga el commit que se debe compilar.
       - name: "1 · Descargar el repositorio"
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Prepara Python para ejecutar PlatformIO Core.
       - name: "2 · Preparar Python"
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
 
       # Conserva paquetes y toolchains descargados por PlatformIO.
       - name: "3 · Restaurar caché de PlatformIO"
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.platformio/.cache
@@ -151,7 +151,7 @@ jobs:
       # Guarda los binarios y logs incluso cuando la compilación falla.
       - name: "10 · Guardar firmware y logs"
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: "firmware-${{ matrix.pio-environment }}"
           path: "firmware/core2/ci-results/artifacts-${{ matrix.pio-environment }}/"
