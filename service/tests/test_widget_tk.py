@@ -1,0 +1,77 @@
+"""Prueba gráfica real cuando existe un escritorio (o servidor X de pruebas)."""
+
+import os
+import tkinter as tk
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot
+from agent_control_hub.widget import Widget
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5, 2.0])
+def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> None:
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get("WIDGET_REQUIRE_DISPLAY") == "1":
+            pytest.fail("No se pudo abrir la pantalla virtual del CI")
+        pytest.skip("Tk no dispone de un escritorio para la prueba gráfica")
+    try:
+        root.tk.call("tk", "scaling", scale * 96 / 72)
+        prefs = tmp_path / "layout.json"
+        widget = Widget(root, tmp_path / "snapshot.json", prefs)
+        widget.snapshot = DeviceSnapshot(
+            generated_at=datetime.now(UTC),
+            platforms=[
+                PlatformSnapshot(
+                    platform_id="codex",
+                    display_name="OpenAI Codex",
+                    status=AgentState.COMPLETED,
+                    weekly_remaining_pct=84,
+                ),
+                PlatformSnapshot(
+                    platform_id="copilot",
+                    display_name="GitHub Copilot",
+                    status=AgentState.IDLE,
+                    monthly_remaining_pct=30,
+                ),
+            ],
+        )
+        widget.processes = frozenset({"github.exe"})
+        widget.draw()
+        root.update()
+        compact_height = root.winfo_height()
+        card = widget.cards["codex"]
+        assert card.model is not None
+        widget.toggle_card("codex")
+        root.update()
+        assert widget.cards["codex"].expanded
+        assert root.winfo_height() > compact_height
+        widget.snapshot.platforms[1].monthly_remaining_pct = 31
+        widget.draw()
+        root.update()
+        assert widget.cards["codex"] is card and card.expanded
+        assert widget.cards["copilot"].bars[0].value is not None
+        assert widget.cards["copilot"].bars[0].value.percent == 31
+
+        widget.toggle_all()
+        root.update()
+        assert all(item.expanded for item in widget.cards.values())
+        widget.processes = frozenset()
+        widget.draw()
+        root.update()
+        assert not widget.list_visible
+        assert root.winfo_height() < compact_height
+        widget.toggle_list()
+        root.update()
+        assert widget.list_visible and not widget.quiet_expanded
+        assert widget.cards["codex"].state.cget("text") == ""
+
+        widget.toggle_pin()
+        assert prefs.exists()
+        assert not widget.preferences.topmost
+    finally:
+        root.destroy()

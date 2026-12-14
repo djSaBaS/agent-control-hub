@@ -1,14 +1,6 @@
-"""Widget de escritorio que muestra el último snapshot del servicio.
+"""Panel Tk: conserva su interfaz pública y solo consume el snapshot local."""
 
-Mapa del módulo:
-    1. Configuración  -> tamaños, colores y límites.
-    2. Datos          -> lectura y validación de snapshot.json.
-    3. Presentación   -> qué texto se muestra (sin interfaz, fácil de probar).
-    4. Ventana        -> Tkinter: dibujo, arrastre, expandir y cerrar.
-    5. Arranque       -> argumentos de línea de comandos.
-
-El widget solo lee un archivo local: no abre puertos ni usa credenciales.
-"""
+from __future__ import annotations
 
 import argparse
 import os
@@ -16,42 +8,35 @@ import tkinter as tk
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from time import monotonic
+from tkinter import font, ttk
+from typing import Any, Literal
 
-from agent_control_hub.models import DeviceSnapshot, PlatformSnapshot
-from agent_control_hub.widget_presence import application_is_open, read_windows_processes
+from agent_control_hub import widget_style as s
+from agent_control_hub.models import DeviceSnapshot
+from agent_control_hub.widget_preferences import (
+    load_preferences,
+    preferences_path,
+    save_preferences,
+)
+from agent_control_hub.widget_presence import read_windows_processes
+from agent_control_hub.widget_style import Metrics
+from agent_control_hub.widget_view import Dashboard, make_dashboard
+from agent_control_hub.widget_widgets import AgentCard, button, label
 
-# --- 1. Configuración ---------------------------------------------------------
 REFRESH_MS = 2000
-STALE_SECONDS = 30
 MAX_FILE_BYTES = 1_048_576
-WIDTH_PX = 320
-BACKGROUND = "#111827"
-TEXT = "#f9fafb"
-MUTED = "#9ca3af"
-WARNING = "#fbbf24"
-QUOTA_AVAILABLE = "#34d399"
-QUOTA_EXHAUSTED = "#f87171"
-
-# Una línea visible: (texto, color).
-Line = tuple[str, str]
 
 
-# --- 2. Datos -----------------------------------------------------------------
 def default_snapshot_path() -> Path:
-    """Ruta donde los scripts de vista previa publican el snapshot."""
-
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
     return Path(base) / "AgentControlHub" / "viewer" / "snapshot.json"
 
 
 def load_snapshot(path: Path) -> DeviceSnapshot | None:
-    """Lee y valida el snapshot; devuelve None si no se puede usar.
-
-    El archivo se trata como entrada no confiable: se limita su tamaño y se
-    valida con el mismo modelo que usa el servicio.
-    """
+    """Limita el archivo y valida su esquema; conserva el anterior si es inválido."""
 
     try:
         with path.open("rb") as handle:
@@ -60,260 +45,338 @@ def load_snapshot(path: Path) -> DeviceSnapshot | None:
             return None
         return DeviceSnapshot.model_validate_json(raw)
     except (OSError, ValueError):
-        # Archivo ausente, bloqueado por Windows, a medias o con otro formato.
         return None
 
 
-# --- 3. Presentación ----------------------------------------------------------
-def _quota(platform: PlatformSnapshot, snapshot_stale: bool) -> Line:
-    """Distingue capacidad confirmada, agotamiento y ausencia de evidencia."""
-
-    limits = platform.rate_limits
-    if snapshot_stale or (limits is not None and limits.is_stale):
-        return "Cuota sin actualizar", MUTED
-
-    # Codex conserva la precisión original en rate_limits. El entero visible
-    # puede redondear a cero sin que la ventana esté realmente agotada.
-    values: tuple[float | None, float | None] = (
-        platform.rolling_remaining_pct,
-        platform.weekly_remaining_pct,
-    )
-    labels = ("ventana", "semana")
-    if platform.platform_id == "copilot":
-        values = (platform.monthly_remaining_pct, None)
-        labels = ("mes", "semana")
-    if limits is not None:
-        values = (
-            limits.primary.remaining_percent if limits.primary else None,
-            limits.secondary.remaining_percent if limits.secondary else None,
-        )
-    parts = []
-    remaining = [value for value in values if value is not None]
-    for label, value in zip(labels, values, strict=True):
-        if value is not None:
-            amount = "<1%" if 0 < value < 1 else f"{round(value)}%"
-            parts.append(f"{label} {amount}")
-    if not remaining:
-        detail = (
-            platform.status_message if platform.platform_id in {"antigravity", "copilot"} else None
-        )
-        return detail or "Cuota no disponible", MUTED
-    if 0 in remaining:
-        return f"Agotada · {' · '.join(parts)}", QUOTA_EXHAUSTED
-    return f"Disponible · {' · '.join(parts)}", QUOTA_AVAILABLE
-
-
-def _exhausted_reset(platform: PlatformSnapshot, now: datetime) -> Line:
-    """Muestra el desbloqueo efectivo de las ventanas agotadas, no el primer reinicio."""
-
-    limits = platform.rate_limits
-    if limits is not None:
-        due = [
-            window.resets_at
-            for window in (limits.primary, limits.secondary)
-            if window is not None and window.remaining_percent == 0
-        ]
-    elif platform.platform_id in {"antigravity", "copilot"} and platform.next_reset_at is not None:
-        due = [platform.next_reset_at]
-    else:
-        # La fecha genérica de un snapshot antiguo de Codex puede pertenecer
-        # a la ventana que aún está disponible; no usarla para desbloqueo.
-        due = []
-    # Con varias ventanas bloqueadas solo sirve la última hora confirmada.
-    if due and all(reset.tzinfo is not None and reset > now for reset in due):
-        local = max(due).astimezone()
-        return f"   Se reactiva: {local:%d/%m a las %H:%M}", WARNING
-    return "   Hora de reinicio no disponible", WARNING
-
-
-def _detail(platform: PlatformSnapshot, show_reset: bool) -> list[Line]:
-    """Bloque ampliado de una plataforma. Los campos vacíos se omiten."""
-
-    task = platform.task
-    reset = platform.next_reset_at if show_reset else None
-    fields = [
-        ("Proyecto", platform.project.display_name if platform.project else None),
-        ("Modelo", platform.session.model_name if platform.session else None),
-        ("Objetivo", task.objective if task else None),
-        ("Actividad", task.activity if task else None),
-        ("Resultado", task.last_result if task else None),
-        ("Reinicio", reset.astimezone().strftime("%d/%m %H:%M") if reset else None),
-    ]
-    lines = [(f"   {name}: {value}", MUTED) for name, value in fields if value]
-    lines += [(f"   • {item.label}", MUTED) for item in platform.recent_activity[:3]]
-    return lines
-
-
-def build_lines(
-    snapshot: DeviceSnapshot | None,
-    expanded: bool,
-    now: datetime,
-    processes: frozenset[str] | None = None,
-    worker_stopped: bool = False,
-) -> list[Line]:
-    """Convierte el snapshot en las líneas que dibuja la ventana."""
-
-    if snapshot is None:
-        return [("Sin datos. Arranca el servicio.", WARNING)]
-
-    lines: list[Line] = []
-    age = (now - snapshot.generated_at.astimezone(UTC)).total_seconds()
-    stale = age > STALE_SECONDS
-    if stale:
-        duration = f"{int(age)} s" if age < 60 else f"{int(age // 60)} min"
-        lines.append((f"⚠ Datos antiguos ({duration})", WARNING))
-
-    for platform in snapshot.platforms:
-        quota, color = _quota(platform, stale or worker_stopped)
-        opened = application_is_open(platform.platform_id, processes)
-        dot = "○" if opened is None else "●"
-        status = (
-            "app abierta"
-            if opened and platform.status.value == "offline"
-            else platform.status.value
-        )
-        lines.append(
-            (
-                f"{dot} {platform.display_name}  [{status}]",
-                QUOTA_AVAILABLE if opened else MUTED,
-            )
-        )
-        lines.append((f"   {quota}", color))
-        exhausted = color == QUOTA_EXHAUSTED
-        if exhausted:
-            lines.append(_exhausted_reset(platform, now))
-        if expanded:
-            presence = {True: "abierta", False: "no detectada", None: "sin comprobar"}
-            lines.append((f"   Aplicación: {presence[opened]}", MUTED))
-            lines += _detail(
-                platform, show_reset=not exhausted and not stale and not worker_stopped
-            )
-
-    if expanded:
-        lines += [(f"⚠ {a.title}: {a.message}", WARNING) for a in snapshot.alerts[-3:]]
-    return lines or [("No hay plataformas visibles.", MUTED)]
-
-
-# --- 4. Ventana ---------------------------------------------------------------
 class Widget:
-    """Ventana sin bordes, siempre visible.
+    """Una línea en reposo, tarjetas breves y detalles por agente."""
 
-    Clic: amplía o contrae. Arrastrar: mueve. Clic derecho: cierra.
-    """
-
-    def __init__(self, root: tk.Tk, path: Path) -> None:
-        self.root = root
-        self.path = path
-        self.expanded = False
+    def __init__(self, root: tk.Tk, path: Path, preference_file: Path | None = None) -> None:
+        self.root, self.path = root, path
+        families = {family.casefold() for family in font.families(root)}
+        if "segoe ui" not in families:
+            s.FONT = str(font.nametofont("TkDefaultFont", root=root).actual("family"))
+        self.preference_file = preference_file or preferences_path()
+        self.preferences = load_preferences(self.preference_file)
+        self.metrics = Metrics(min(2.5, max(0.75, root.winfo_fpixels("1i") / 96)))
         self.snapshot: DeviceSnapshot | None = None
-        self.shown: list[Line] = []
-        self.press = (0, 0)
-        self.origin = (0, 0)
-        self.dragged = False
         self.worker_error: str | None = None
         self.processes: frozenset[str] | None = None
-        self._presence_pool = ThreadPoolExecutor(max_workers=1) if os.name == "nt" else None
+        self.pool = ThreadPoolExecutor(max_workers=2)
         self._presence_result: Future[frozenset[str] | None] | None = None
+        self._snapshot_result: Future[DeviceSnapshot | None] | None = None
         self._next_presence = 0.0
+        self.model: Dashboard | None = None
+        self.cards: dict[str, AgentCard] = {}
+        self.expanded: set[str] = set()
+        self.quiet_expanded: set[str] = set()
+        self.list_override: bool | None = None
+        self.list_visible = True
+        self._layout_pending = False
+        self._placement: tuple[int, int, int, int] | None = None
+        self.drag_origin = (0, 0)
+        self.drag_pointer = (0, 0)
+        self.resize_origin = (0, 0)
+        self.dragging = False
 
+        root.title("Agentes IA")
         root.overrideredirect(True)
-        root.attributes("-topmost", True)
-        root.configure(bg=BACKGROUND)
-        root.geometry(f"+{root.winfo_screenwidth() - WIDTH_PX - 20}+20")
-        self.frame = tk.Frame(root, bg=BACKGROUND, padx=10, pady=8)
-        self.frame.pack()
-
-        root.bind("<ButtonPress-1>", self.on_press)
-        root.bind("<B1-Motion>", self.on_drag)
-        root.bind("<ButtonRelease-1>", self.on_release)
+        root.attributes("-topmost", self.preferences.topmost)
+        root.configure(bg=s.BG)
+        self._build_header()
+        self._build_content()
         root.bind("<Button-3>", lambda _event: root.destroy())
-        root.bind("<Destroy>", self._stop_presence)
+        root.bind("<Escape>", lambda _event: self.toggle_list())
+        root.bind("<Destroy>", self._stop)
+        root.bind("<MouseWheel>", self._wheel)
+        root.bind("<Button-4>", lambda _event: self._scroll(-1))
+        root.bind("<Button-5>", lambda _event: self._scroll(1))
+        root.bind("<Prior>", lambda _event: self._scroll(-1, "pages"))
+        root.bind("<Next>", lambda _event: self._scroll(1, "pages"))
+        self.draw()
 
-    def _stop_presence(self, event: "tk.Event[tk.Misc]") -> None:
-        """Cierra el monitor únicamente al destruir la ventana raíz."""
+    def _build_header(self) -> None:
+        m = self.metrics
+        head = tk.Frame(self.root, bg=s.BG, padx=m.px(10), pady=m.px(7))
+        self.header = head
+        head.pack(fill="x")
+        icon = tk.Canvas(
+            head, width=m.px(25), height=m.px(24), bg=s.CONTROL, bd=0, highlightthickness=0
+        )
+        icon.create_line(
+            *(m.px(x) for x in (4, 13, 8, 13, 11, 7, 15, 18, 19, 11, 22, 11)),
+            fill=s.BLUE,
+            width=m.px(2),
+        )
+        icon.pack(side="left", padx=(0, m.px(7)))
+        title = label(head, text="Agentes IA", bg=s.BG, size=11, bold=True)
+        title.pack(side="left", padx=(0, m.px(9)))
+        self.fold = button(
+            head, "+", self.toggle_list, "Mostrar u ocultar el resumen de agentes", size=11
+        )
+        self.fold.pack(side="right")
+        self.pin = button(head, "Fijado", self.toggle_pin, "Activar o quitar Siempre visible")
+        self.pin.pack(side="right", padx=(0, m.px(4)))
+        self.count = label(head, bg=s.BG, fg=s.MUTED, size=8)
+        self.count.pack(side="left")
+        for control in (head, icon, title, self.count):
+            control.bind("<ButtonPress-1>", self._drag_start)
+            control.bind("<B1-Motion>", self._drag)
+            control.bind("<ButtonRelease-1>", self._drag_end)
+        self._sync_pin()
 
-        if event.widget is self.root and self._presence_pool is not None:
-            self._presence_pool.shutdown(wait=False, cancel_futures=True)
+    def _build_content(self) -> None:
+        m = self.metrics
+        self.body = tk.Frame(self.root, bg=s.BG, padx=m.px(9))
+        self.notice = label(self.body, bg=s.BG, fg=s.YELLOW, bold=True)
+        self.viewport = tk.Canvas(self.body, bg=s.BG, bd=0, highlightthickness=0, height=1, width=1)
+        ttk_style = ttk.Style(self.root)
+        ttk_style.theme_use("clam")
+        ttk_style.configure(
+            "Widget.Vertical.TScrollbar",
+            background=s.CONTROL,
+            troughcolor=s.BG,
+            bordercolor=s.BORDER,
+            arrowcolor=s.MUTED,
+            lightcolor=s.CONTROL,
+            darkcolor=s.CONTROL,
+            arrowsize=m.px(8),
+        )
+        self.scroll = ttk.Scrollbar(
+            self.body,
+            orient="vertical",
+            command=self.viewport.yview,
+            style="Widget.Vertical.TScrollbar",
+        )
+        self.viewport.configure(yscrollcommand=self.scroll.set)
+        self.inner = tk.Frame(self.viewport, bg=s.BG)
+        self.inner_id = self.viewport.create_window(0, 0, window=self.inner, anchor="nw")
+        self.viewport.bind("<Configure>", self._fit_width)
+        self.inner.bind("<Configure>", lambda _event: self._queue_layout())
+        self.toolbar = tk.Frame(self.root, bg=s.BG, padx=m.px(10), pady=m.px(5))
+        self.global_details = button(
+            self.toolbar,
+            "Ver detalles",
+            self.toggle_all,
+            "Expandir o contraer los detalles de todos los agentes",
+        )
+        self.global_details.pack(side="left")
+        grip = tk.Canvas(
+            self.toolbar, width=m.px(18), height=m.px(18), bg=s.BG, highlightthickness=0, bd=0
+        )
+        for offset in (5, 9, 13):
+            grip.create_line(m.px(offset), m.px(15), m.px(15), m.px(offset), fill=s.MUTED)
+        with suppress(tk.TclError):
+            grip.configure(cursor="size_nw_se" if os.name == "nt" else "bottom_right_corner")
+        grip.pack(side="right")
+        grip.bind("<ButtonPress-1>", self._resize_start)
+        grip.bind("<B1-Motion>", self._resize)
+        grip.bind("<ButtonRelease-1>", lambda _event: self._save())
 
-    def _refresh_presence(self) -> None:
-        """Actualiza nombres en segundo plano, sin bloquear Tkinter."""
+    def _stop(self, event: tk.Event[Any]) -> None:
+        if event.widget is self.root:
+            self.pool.shutdown(wait=False, cancel_futures=True)
 
-        if self._presence_pool is None:
-            return
+    def refresh(self) -> None:
+        """Las lecturas se ejecutan fuera del hilo de Tk, con una en vuelo por fuente."""
+
+        if self._snapshot_result is not None and self._snapshot_result.done():
+            self.snapshot = self._snapshot_result.result() or self.snapshot
+            self._snapshot_result = None
+        if self._snapshot_result is None and self.worker_error is None:
+            self._snapshot_result = self.pool.submit(load_snapshot, self.path)
         if self._presence_result is not None and self._presence_result.done():
             self.processes = self._presence_result.result()
             self._presence_result = None
-        if self._presence_result is None and monotonic() >= self._next_presence:
-            self._presence_result = self._presence_pool.submit(read_windows_processes)
+        if os.name == "nt" and self._presence_result is None and monotonic() >= self._next_presence:
+            self._presence_result = self.pool.submit(read_windows_processes)
             self._next_presence = monotonic() + 10
-
-    def refresh(self) -> None:
-        """Relee el archivo y programa la siguiente lectura."""
-
-        # Si una lectura falla se conserva la anterior; el aviso de antigüedad la delata.
-        self.snapshot = load_snapshot(self.path) or self.snapshot
-        self._refresh_presence()
         self.draw()
         self.root.after(REFRESH_MS, self.refresh)
 
     def draw(self) -> None:
-        """Redibuja solo cuando cambia el contenido, para evitar parpadeos."""
+        """Reconcilia por plataforma; no destruye las tarjetas si cambia una cuota."""
 
-        lines = build_lines(
-            self.snapshot,
-            self.expanded,
-            datetime.now(UTC),
-            self.processes,
-            worker_stopped=self.worker_error is not None,
-        )
-        if self.worker_error is not None:
-            lines.insert(0, (self.worker_error, WARNING))
-        if lines == self.shown:
+        model = make_dashboard(self.snapshot, datetime.now(UTC), self.processes, self.worker_error)
+        if self.model is not None and self.model.all_closed != model.all_closed:
+            self.list_override = None
+            self.quiet_expanded.clear()
+        if self.model == model:
             return
-        self.shown = lines
-        for child in self.frame.winfo_children():
-            child.destroy()
-        # Separador invisible que fija el ancho de la ventana.
-        tk.Frame(self.frame, width=WIDTH_PX, height=0, bg=BACKGROUND).pack()
-        for text, color in lines:
-            parent = self.frame
-            if text.startswith(("● ", "○ ")):
-                parent = tk.Frame(self.frame, bg=BACKGROUND)
-                parent.pack(fill="x")
-                tk.Label(parent, text=text[0], fg=color, bg=BACKGROUND).pack(side="left")
-                text, color = text[2:], TEXT
-            tk.Label(
-                parent,
-                text=text,
-                fg=color,
-                bg=BACKGROUND,
-                anchor="w",
-                justify="left",
-                wraplength=WIDTH_PX,
-                font=("Segoe UI", 9),
-            ).pack(fill="x")
+        self.model = model
+        self._apply_model()
 
-    def on_press(self, event: "tk.Event[tk.Misc]") -> None:
-        self.press = (event.x_root, event.y_root)
-        self.origin = (self.root.winfo_x(), self.root.winfo_y())
-        self.dragged = False
+    def _active_details(self) -> set[str]:
+        return self.quiet_expanded if self.model and self.model.all_closed else self.expanded
 
-    def on_drag(self, event: "tk.Event[tk.Misc]") -> None:
-        dx, dy = event.x_root - self.press[0], event.y_root - self.press[1]
-        # Margen de 4 px para que un clic tembloroso no cuente como arrastre.
-        if self.dragged or abs(dx) + abs(dy) > 4:
-            self.dragged = True
-            self.root.geometry(f"+{self.origin[0] + dx}+{self.origin[1] + dy}")
+    def _apply_model(self) -> None:
+        if self.model is None:
+            return
+        model, m = self.model, self.metrics
+        self.list_visible = (
+            not model.all_closed if self.list_override is None else self.list_override
+        )
+        self.count.configure(
+            text=model.warning if not self.list_visible and model.warning else model.title
+        )
+        self.fold.configure(text="-" if self.list_visible else "+")
+        if not self.list_visible:
+            self.body.pack_forget()
+            self.toolbar.pack_forget()
+            self._queue_layout()
+            return
+        if not self.body.winfo_manager():
+            self.body.pack(fill="x")
+            self.toolbar.pack(fill="x")
+        if model.warning:
+            self.notice.configure(text=model.warning)
+            if not self.notice.winfo_manager():
+                if self.viewport.winfo_manager():
+                    self.notice.pack(fill="x", pady=(1, m.px(6)), before=self.viewport)
+                else:
+                    self.notice.pack(fill="x", pady=(1, m.px(6)))
+        elif self.notice.winfo_manager():
+            self.notice.pack_forget()
+        if not self.viewport.winfo_manager():
+            self.viewport.pack(side="left", fill="x", expand=True)
+        keys = [card.key for card in model.cards]
+        for key in list(self.cards):
+            if key not in keys:
+                self.cards.pop(key).destroy()
+        expanded = self._active_details()
+        for item in model.cards:
+            card = self.cards.get(item.key)
+            if card is None:
+                card = AgentCard(self.inner, m, partial(self.toggle_card, item.key))
+                card.pack(fill="x", pady=(0, m.px(6)))
+                self.cards[item.key] = card
+            card.apply(item, item.key in expanded, show_status=not model.all_closed)
+        self.global_details.configure(
+            text="Contraer detalles" if keys and set(keys) <= expanded else "Ver detalles",
+            state="normal" if keys else "disabled",
+        )
+        self._queue_layout()
 
-    def on_release(self, _event: "tk.Event[tk.Misc]") -> None:
-        if not self.dragged:
-            self.expanded = not self.expanded
-            self.draw()
+    def _fit_width(self, event: tk.Event[Any]) -> None:
+        self.viewport.itemconfigure(self.inner_id, width=event.width)
+        self._queue_layout()
+
+    def _queue_layout(self) -> None:
+        if not self._layout_pending:
+            self._layout_pending = True
+            self.root.after_idle(self._layout)
+
+    def _layout(self) -> None:
+        self._layout_pending = False
+        m = self.metrics
+        screen_w, screen_h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        width = min(screen_w, m.px(self.preferences.width if self.list_visible else s.MIN_WIDTH))
+        rows = max(1, self.inner.winfo_reqheight())
+        limit = min(m.px(self.preferences.height), max(m.px(60), int(screen_h * 0.78)))
+        view_height = min(rows, limit)
+        if self.list_visible:
+            self.viewport.configure(height=view_height, scrollregion=(0, 0, width, rows))
+            if rows > limit and not self.scroll.winfo_manager():
+                self.scroll.pack(side="right", fill="y", before=self.viewport)
+            elif rows <= limit and self.scroll.winfo_manager():
+                self.scroll.pack_forget()
+                self.viewport.yview_moveto(0)
+        height = self.header.winfo_reqheight()
+        if self.list_visible:
+            height += view_height + self.toolbar.winfo_reqheight()
+            if self.notice.winfo_manager():
+                height += self.notice.winfo_reqheight() + m.px(7)
+        height = min(height, screen_h)
+        x = (
+            self.preferences.x
+            if self.preferences.x is not None
+            else screen_w - m.px(s.DEFAULT_WIDTH + 20)
+        )
+        y = self.preferences.y if self.preferences.y is not None else m.px(20)
+        geometry = (
+            width,
+            height,
+            max(0, min(x, screen_w - width)),
+            max(0, min(y, screen_h - height)),
+        )
+        if self._placement != geometry:
+            self._placement = geometry
+            w, h, x, y = geometry
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _scroll(self, amount: int, units: Literal["units", "pages"] = "units") -> None:
+        if self.list_visible and self.scroll.winfo_manager():
+            self.viewport.yview_scroll(amount, units)
+
+    def _wheel(self, event: tk.Event[Any]) -> None:
+        self._scroll(-1 if event.delta > 0 else 1)
+
+    def toggle_list(self) -> None:
+        self.list_override = not self.list_visible
+        self._apply_model()
+
+    def toggle_card(self, key: str) -> None:
+        expanded = self._active_details()
+        expanded.symmetric_difference_update({key})
+        self._apply_model()
+
+    def toggle_all(self) -> None:
+        keys, expanded = set(self.cards), self._active_details()
+        if keys <= expanded:
+            expanded.difference_update(keys)
+        else:
+            expanded.update(keys)
+        self._apply_model()
+
+    def _sync_pin(self) -> None:
+        self.pin.configure(
+            text="Fijado" if self.preferences.topmost else "Fijar",
+            fg=s.BLUE if self.preferences.topmost else s.MUTED,
+        )
+
+    def toggle_pin(self) -> None:
+        self.preferences.topmost = not self.preferences.topmost
+        self.root.attributes("-topmost", self.preferences.topmost)
+        self._sync_pin()
+        self._save()
+
+    def _drag_start(self, event: tk.Event[Any]) -> None:
+        self.drag_pointer = event.x_root, event.y_root
+        self.drag_origin = self.root.winfo_x(), self.root.winfo_y()
+        self.dragging = False
+
+    def _drag(self, event: tk.Event[Any]) -> None:
+        dx = event.x_root - self.drag_pointer[0]
+        dy = event.y_root - self.drag_pointer[1]
+        if self.dragging or abs(dx) + abs(dy) > 4:
+            self.dragging = True
+            self.preferences.x = self.drag_origin[0] + dx
+            self.preferences.y = self.drag_origin[1] + dy
+            self._queue_layout()
+
+    def _drag_end(self, _event: tk.Event[Any]) -> None:
+        if self.dragging:
+            self._save()
+        else:
+            self.toggle_list()
+
+    def _resize_start(self, event: tk.Event[Any]) -> None:
+        self.drag_pointer = event.x_root, event.y_root
+        self.resize_origin = self.preferences.width, self.preferences.height
+
+    def _resize(self, event: tk.Event[Any]) -> None:
+        dx = round((event.x_root - self.drag_pointer[0]) / self.metrics.scale)
+        dy = round((event.y_root - self.drag_pointer[1]) / self.metrics.scale)
+        self.preferences.width = min(s.MAX_WIDTH, max(s.MIN_WIDTH, self.resize_origin[0] + dx))
+        self.preferences.height = min(s.MAX_HEIGHT, max(s.MIN_HEIGHT, self.resize_origin[1] + dy))
+        self._queue_layout()
+
+    def _save(self) -> None:
+        save_preferences(self.preference_file, self.preferences)
 
 
-# --- 5. Arranque --------------------------------------------------------------
 def run() -> None:
-    """Punto de entrada del comando agent-control-widget."""
+    """Abre el panel desde el lanzador o cualquier snapshot compatible."""
 
     parser = argparse.ArgumentParser(description="Widget de Agent Control Hub.")
     parser.add_argument("--snapshot", type=Path, default=default_snapshot_path())

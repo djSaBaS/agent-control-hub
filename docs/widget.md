@@ -1,6 +1,7 @@
 # Widget de Windows
 
-Ventana pequeña, siempre visible, que muestra el estado de los agentes.
+Panel de escritorio Tkinter sin dependencias gráficas adicionales. La apariencia
+Fluent usa un fondo oscuro y separa apertura, actividad y cuota restante.
 
 ## Abrir solo el widget
 
@@ -19,14 +20,32 @@ Para abrirlo, usa este comando o crea un acceso directo a `pythonw.exe` con `scr
 
 El servicio de Codex, Hermes, Gemini y Copilot arranca en segundo plano, sin terminal ni visor web. Al cerrar el widget con clic derecho, se detiene el servicio de esa instancia y se elimina su archivo temporal. No hace falta activar el entorno ni cambiar la política de PowerShell.
 
-La bolita indica si el widget detecta el ejecutable de la aplicación en Windows:
-**verde** si está abierto, **gris** si no se detecta y **hueca** si no se pudo
-comprobar. No usa el historial para determinarlo ni cuenta los procesos que
-el propio widget abre. Copilot como extensión del IDE, Hermes en WSL y otras
-versiones sin ejecutable reconocible no se pueden detectar así. El color de
-la línea de cuota es independiente.
+## Usar el panel
 
-Clic: ampliar o contraer. Arrastrar: mover. Clic derecho: cerrar.
+- **Una línea** si no se detecta ninguna de las aplicaciones y la comprobación
+  de procesos es válida. El control **+** abre el resumen sin desarrollar los
+  detalles. Si vuelve a detectarse una aplicación, el panel muestra las tarjetas.
+- **Resumen** con nombre, estado en español y cuota disponible. Cada barra es
+  el porcentaje restante: verde >50 %, amarillo >20 %, naranja >0 % y rojo a
+  0 %. Las cuotas no disponibles no dibujan barra. El agotamiento muestra
+  en amarillo el reinicio confirmado.
+- **Detalle** con el control **+** de cada tarjeta o **Ver detalles** para todas.
+  Incluye los datos disponibles, hasta tres eventos distintos y **Ver resultado**
+  para leer todo el resultado conservado en el snapshot. No abre enlaces ni
+  ejecuta contenido. Ese snapshot puede contener un resultado ya abreviado por
+  el proveedor; el widget no recupera la conversación original.
+
+La bolita solo muestra presencia local: **verde** si Windows detecta el proceso,
+**gris** si no lo detecta y **hueca** si no pudo comprobarlo. Copilot como
+extensión de un IDE, Hermes en WSL u otros procesos sin nombre identificable
+pueden no detectarse. La actividad y el color de la cuota son independientes.
+
+Pulsa o arrastra desde la cabecera para plegar o mover el panel. El tirador
+inferior derecho ajusta el ancho y la altura máxima de la lista; usa la rueda,
+Av Pág o Re Pág si hay desplazamiento. **Fijado/Fijar** cambia «Siempre visible».
+Clic derecho cierra el widget. Tab y Enter permiten recorrer y activar botones,
+y Esc pliega el panel. La geometría y el estado de fijación se recuerdan en
+`%LOCALAPPDATA%/AgentControlHub/widget-ui.json`, sin guardar datos de agentes.
 
 ## Conservar tu configuración entre ZIP
 

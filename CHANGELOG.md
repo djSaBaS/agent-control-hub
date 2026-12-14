@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Widget: rediseño Fluent en Tkinter, modo de una sola línea, cuotas con barras, detalles por agente y preferencias persistentes. Se conserva la monitorización de los proveedores.
+
 - Widget: migra al SDK oficial de Copilot 2.x para conectar con CLI de protocolo 4 sin volver a iniciar sesión.
 
 - Widget: hora de reinicio en amarillo, presencia de GitHub Copilot de escritorio, detección de la ruta oficial de Antigravity CLI y cuota de Chat opcional mediante el SDK de GitHub.

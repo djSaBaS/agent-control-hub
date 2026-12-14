@@ -1,0 +1,74 @@
+"""Preferencias locales: únicamente geometría y modo siempre visible."""
+
+import json
+import os
+from contextlib import suppress
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from agent_control_hub import widget_style as style
+
+
+@dataclass
+class Preferences:
+    x: int | None = None
+    y: int | None = None
+    width: int = style.DEFAULT_WIDTH
+    height: int = style.DEFAULT_HEIGHT
+    topmost: bool = True
+
+
+def preferences_path() -> Path:
+    return (
+        Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AgentControlHub" / "widget-ui.json"
+    )
+
+
+def _int(value: object, low: int, high: int, fallback: int | None) -> int | None:
+    if type(value) is int and low <= value <= high:
+        return value
+    return fallback
+
+
+def load_preferences(path: Path) -> Preferences:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(4097)
+        if len(raw) > 4096:
+            return Preferences()
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return Preferences()
+        width = _int(data.get("width"), style.MIN_WIDTH, style.MAX_WIDTH, style.DEFAULT_WIDTH)
+        height = _int(data.get("height"), style.MIN_HEIGHT, style.MAX_HEIGHT, style.DEFAULT_HEIGHT)
+        pinned = data.get("topmost")
+        return Preferences(
+            x=_int(data.get("x"), -32768, 32768, None),
+            y=_int(data.get("y"), -32768, 32768, None),
+            width=width if width is not None else style.DEFAULT_WIDTH,
+            height=height if height is not None else style.DEFAULT_HEIGHT,
+            topmost=pinned if isinstance(pinned, bool) else True,
+        )
+    except (OSError, ValueError):
+        return Preferences()
+
+
+def save_preferences(path: Path, preferences: Preferences) -> None:
+    """Escritura atómica; un fallo no debe interrumpir el panel."""
+
+    temp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=".widget-ui-", delete=False
+        ) as handle:
+            temp = Path(handle.name)
+            json.dump(asdict(preferences), handle)
+        os.replace(temp, path)
+    except OSError:
+        pass
+    finally:
+        if temp is not None:
+            with suppress(OSError):
+                temp.unlink(missing_ok=True)
