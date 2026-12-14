@@ -3,9 +3,12 @@ name: "Seguridad puntual · PR 35"
 
 # Ejecuta análisis ante cambios relevantes y de forma programada.
 on:
-  push:
+  pull_request:
+    types: [opened]
     branches:
-      - checks/pr35-security-once
+      - chore/consolidate-dependabot-updates
+    paths:
+      - '.github/workflows/security-one-off-pr35.yml'
 
 # Evita duplicar análisis de seguridad de la misma referencia.
 concurrency:
