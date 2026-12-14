@@ -1,10 +1,13 @@
 """Regresiones de las fuentes de cuota opcionales."""
 
+import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
 
-from agent_control_hub.adapters.antigravity import parse_usage
+from pytest import MonkeyPatch
+
+from agent_control_hub.adapters.antigravity import AntigravityAdapter, parse_usage
 from agent_control_hub.adapters.copilot import read_monthly_usage
 
 
@@ -32,3 +35,24 @@ def test_copilot_keeps_consumed_credits_separate_from_remaining(tmp_path: Path) 
     report["timePeriod"]["year"] -= 1
     path.write_text(json.dumps(report), encoding="utf-8")
     assert read_monthly_usage(path) is None
+
+
+def test_antigravity_diagnostic_and_explicit_executable(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    executable = tmp_path / "agy.exe"
+    calls: list[str] = []
+
+    def query(_adapter: AntigravityAdapter, command: str) -> dict[str, int]:
+        calls.append(command)
+        return {"weekly_remaining_pct": 100}
+
+    monkeypatch.setattr(AntigravityAdapter, "_query", query)
+    missing = asyncio.run(AntigravityAdapter(executable).collect())
+    assert missing.status_message == "CLI no encontrada: comprueba agy."
+    assert not calls
+
+    executable.touch()
+    found = asyncio.run(AntigravityAdapter(executable).collect())
+    assert found.weekly_remaining_pct == 100
+    assert calls == [str(executable)]

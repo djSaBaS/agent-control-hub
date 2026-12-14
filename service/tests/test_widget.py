@@ -36,3 +36,51 @@ def test_unusable_files_are_rejected(tmp_path: Path) -> None:
         path.write_text(content, encoding="utf-8")
         assert widget.load_snapshot(path) is None
     assert "Sin datos" in _text(path, False)
+
+
+def test_quota_status_ignores_activity_and_stale_values() -> None:
+    snapshot = widget.DeviceSnapshot.model_validate_json(SAMPLE)
+    platform = snapshot.platforms[0]
+    platform.rolling_remaining_pct = 84
+    lines = widget.build_lines(snapshot, False, NOW)
+    assert lines[0][1] == widget.QUOTA_EXHAUSTED
+    assert lines[1] == ("   Agotada · ventana 84% · semana 0%", widget.QUOTA_EXHAUSTED)
+
+    platform.weekly_remaining_pct = 65
+    lines = widget.build_lines(snapshot, False, NOW)
+    assert lines[0][1] == widget.QUOTA_AVAILABLE
+    assert "Disponible" in lines[1][0]
+
+    lines = widget.build_lines(snapshot, False, NOW + timedelta(seconds=42))
+    assert lines[0][0] == "⚠ Datos antiguos (42 s)"
+    assert lines[1][1] == widget.MUTED
+    assert lines[2] == ("   Cuota sin actualizar", widget.MUTED)
+
+    platform.rolling_remaining_pct = platform.weekly_remaining_pct = None
+    lines = widget.build_lines(snapshot, False, NOW)
+    assert lines[1] == ("   Cuota no disponible", widget.MUTED)
+
+
+def test_codex_uses_unrounded_quota_and_honors_stale_metadata() -> None:
+    from agent_control_hub.models import RateLimitsSnapshot, RateLimitWindowSnapshot
+
+    snapshot = widget.DeviceSnapshot.model_validate_json(SAMPLE)
+    platform = snapshot.platforms[0]
+    platform.rate_limits = RateLimitsSnapshot(
+        limit_id="codex",
+        source="test",
+        updated_at=NOW,
+        primary=RateLimitWindowSnapshot(
+            used_percent=99.8,
+            remaining_percent=0.2,
+            window_minutes=300,
+            resets_at=NOW + timedelta(hours=1),
+        ),
+    )
+    lines = widget.build_lines(snapshot, False, NOW)
+    assert lines[1] == ("   Disponible · ventana <1%", widget.QUOTA_AVAILABLE)
+    platform.rate_limits.is_stale = True
+    assert widget.build_lines(snapshot, False, NOW)[1] == (
+        "   Cuota sin actualizar",
+        widget.MUTED,
+    )

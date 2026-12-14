@@ -41,7 +41,7 @@ jobs:
     steps:
       # Descarga el código que se analizará.
       - name: "1 · Descargar el repositorio"
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Inicializa CodeQL con consultas de seguridad ampliadas.
       - name: "2 · Inicializar CodeQL"
@@ -82,7 +82,7 @@ jobs:
     steps:
       # Descarga el repositorio para contextualizar el cambio.
       - name: "1 · Descargar el repositorio"
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Comprueba si el repositorio tiene Dependency Graph disponible.
       - name: "2 · Comprobar disponibilidad de Dependency Graph"
@@ -170,11 +170,11 @@ jobs:
     steps:
       # Descarga la versión exacta del servicio.
       - name: "1 · Descargar el repositorio"
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Prepara una versión estable de Python.
       - name: "2 · Preparar Python"
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -205,7 +205,7 @@ jobs:
       # Conserva el resultado aunque se detecten vulnerabilidades.
       - name: "5 · Guardar informe de auditoría"
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: informe-pip-audit
           path: service/security-results/pip-audit.json

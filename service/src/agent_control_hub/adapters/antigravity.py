@@ -45,7 +45,8 @@ def parse_usage(raw: bytes) -> dict[str, int]:
 class AntigravityAdapter(PlatformAdapter):
     """Consulta una CLI instalada, con caché independiente del refresco del widget."""
 
-    def __init__(self) -> None:
+    def __init__(self, cli_path: Path | None = None) -> None:
+        self._cli_path = cli_path
         self._next_refresh = 0.0
         self._last: PlatformSnapshot | None = None
 
@@ -71,16 +72,28 @@ class AntigravityAdapter(PlatformAdapter):
     async def collect(self) -> PlatformSnapshot:
         if self._last is not None and monotonic() < self._next_refresh:
             return self._last
-        executable = shutil.which("agy")
+        if self._cli_path is None:
+            executable = shutil.which("agy")
+        else:
+            # La configuración debe señalar un ejecutable local con una ruta
+            # absoluta; no ejecutar rutas relativas ni buscar sustitutos.
+            path = self._cli_path
+            executable = str(path) if path.is_absolute() and path.is_file() else None
         # No ejecutar envoltorios de comandos en Windows.
         if os.name == "nt" and executable and Path(executable).suffix.lower() != ".exe":
             executable = None
         values = await asyncio.to_thread(self._query, executable) if executable else {}
+        if values:
+            message = "Cuota consultada"
+        elif not executable:
+            message = "CLI no encontrada: comprueba agy."
+        else:
+            message = "Sin datos: comprueba agy usage --json."
         self._last = PlatformSnapshot(
             platform_id=self.platform_id,
             display_name="Gemini · Antigravity",
             status=AgentState.IDLE if executable else AgentState.OFFLINE,
-            status_message="Cuota consultada" if values else "Cuota no disponible",
+            status_message=message,
             rolling_remaining_pct=values.get("rolling_remaining_pct"),
             weekly_remaining_pct=values.get("weekly_remaining_pct"),
         )

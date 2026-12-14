@@ -73,6 +73,7 @@ class CopilotAdapter(PlatformAdapter):
                 display_name="GitHub Copilot",
                 # Informa de que la CLI no está disponible localmente.
                 status=AgentState.OFFLINE,
+                status_message="Cuota no disponible; consulta Copilot en el IDE.",
             )
         # Solo publica créditos consumidos, nunca saldo ni porcentajes estimados.
         used = read_monthly_usage(self._usage_file) if self._usage_file is not None else None
@@ -86,7 +87,9 @@ class CopilotAdapter(PlatformAdapter):
             status_message=(
                 f"Créditos consumidos este mes: {used:g}"
                 if used is not None
-                else "Cuota no disponible"
+                else "Informe del mes no válido"
+                if self._usage_file is not None
+                else "Cuota no disponible; consulta Copilot en el IDE."
             ),
             # No declara agentes activos sin una fuente oficial.
             active_agents=0,

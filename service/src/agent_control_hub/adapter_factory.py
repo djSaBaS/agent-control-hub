@@ -44,6 +44,8 @@ def build_adapter_selection(settings: ServiceSettings) -> AdapterSelection:
             raise ValueError(f"Plataforma no soportada: {platform_id}")
         if platform_id == "copilot":
             adapters.append(CopilotAdapter(usage_file=platform_settings.copilot_usage_file))
+        elif platform_id == "antigravity":
+            adapters.append(AntigravityAdapter(platform_settings.antigravity_cli_path))
         else:
             adapters.append(factory())
         if platform_settings.visible_on_device:

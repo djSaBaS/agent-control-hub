@@ -28,7 +28,8 @@ BACKGROUND = "#111827"
 TEXT = "#f9fafb"
 MUTED = "#9ca3af"
 WARNING = "#fbbf24"
-STATUS_COLORS = {"working": "#60a5fa", "completed": "#34d399", "error": "#f87171"}
+QUOTA_AVAILABLE = "#34d399"
+QUOTA_EXHAUSTED = "#f87171"
 
 # Una línea visible: (texto, color).
 Line = tuple[str, str]
@@ -61,15 +62,38 @@ def load_snapshot(path: Path) -> DeviceSnapshot | None:
 
 
 # --- 3. Presentación ----------------------------------------------------------
-def _quota(platform: PlatformSnapshot) -> str:
-    """Cuotas restantes; solo muestra las que la plataforma publica."""
+def _quota(platform: PlatformSnapshot, snapshot_stale: bool) -> Line:
+    """Distingue capacidad confirmada, agotamiento y ausencia de evidencia."""
 
+    limits = platform.rate_limits
+    if snapshot_stale or (limits is not None and limits.is_stale):
+        return "Cuota sin actualizar", MUTED
+
+    # Codex conserva la precisión original en rate_limits. El entero visible
+    # puede redondear a cero sin que la ventana esté realmente agotada.
+    values: tuple[float | None, float | None] = (
+        platform.rolling_remaining_pct,
+        platform.weekly_remaining_pct,
+    )
+    if limits is not None:
+        values = (
+            limits.primary.remaining_percent if limits.primary else None,
+            limits.secondary.remaining_percent if limits.secondary else None,
+        )
     parts = []
-    if platform.rolling_remaining_pct is not None:
-        parts.append(f"ventana {platform.rolling_remaining_pct}%")
-    if platform.weekly_remaining_pct is not None:
-        parts.append(f"semana {platform.weekly_remaining_pct}%")
-    return " · ".join(parts)
+    remaining = [value for value in values if value is not None]
+    for label, value in zip(("ventana", "semana"), values, strict=True):
+        if value is not None:
+            amount = "<1%" if 0 < value < 1 else f"{round(value)}%"
+            parts.append(f"{label} {amount}")
+    if not remaining:
+        detail = (
+            platform.status_message if platform.platform_id in {"antigravity", "copilot"} else None
+        )
+        return detail or "Cuota no disponible", MUTED
+    if 0 in remaining:
+        return f"Agotada · {' · '.join(parts)}", QUOTA_EXHAUSTED
+    return f"Disponible · {' · '.join(parts)}", QUOTA_AVAILABLE
 
 
 def _detail(platform: PlatformSnapshot) -> list[Line]:
@@ -98,18 +122,15 @@ def build_lines(snapshot: DeviceSnapshot | None, expanded: bool, now: datetime) 
 
     lines: list[Line] = []
     age = (now - snapshot.generated_at.astimezone(UTC)).total_seconds()
-    if age > STALE_SECONDS:
-        lines.append((f"⚠ Datos antiguos ({int(age // 60)} min)", WARNING))
+    stale = age > STALE_SECONDS
+    if stale:
+        duration = f"{int(age)} s" if age < 60 else f"{int(age // 60)} min"
+        lines.append((f"⚠ Datos antiguos ({duration})", WARNING))
 
     for platform in snapshot.platforms:
-        color = STATUS_COLORS.get(platform.status.value, TEXT)
+        quota, color = _quota(platform, stale)
         lines.append((f"● {platform.display_name}  [{platform.status.value}]", color))
-        if platform.platform_id == "copilot" and platform.status_message:
-            lines.append((f"   {platform.status_message}", MUTED))
-        if quota := _quota(platform):
-            lines.append((f"   {quota}", TEXT))
-        elif platform.platform_id == "antigravity" and platform.status_message:
-            lines.append((f"   {platform.status_message}", MUTED))
+        lines.append((f"   {quota}", color))
         if expanded:
             lines += _detail(platform)
 
