@@ -31,3 +31,9 @@ def test_does_not_count_cli_helpers_or_generic_editors() -> None:
 @pytest.mark.skipif(os.name != "nt", reason="Requiere la API nativa de Windows")
 def test_windows_native_process_probe() -> None:
     assert read_windows_processes() is not None
+
+
+def test_github_desktop_agent_app_process_is_recognized() -> None:
+    processes = _external_names([(20, 5, "GitHub.exe"), (21, 5, "GitHubDesktop.exe")], 10)
+    assert processes == {"github.exe"}
+    assert application_is_open("copilot", processes) is True

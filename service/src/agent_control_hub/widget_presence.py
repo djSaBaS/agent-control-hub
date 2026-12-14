@@ -11,7 +11,8 @@ EXECUTABLES = {
     "codex": frozenset({"codex.exe"}),
     "hermes": frozenset({"hermes.exe"}),
     "antigravity": frozenset({"antigravity.exe"}),
-    "copilot": frozenset({"copilot.exe"}),
+    # La aplicación oficial de escritorio usa github.exe; la CLI, copilot.exe.
+    "copilot": frozenset({"github.exe", "copilot.exe"}),
 }
 KNOWN_NAMES = frozenset().union(*EXECUTABLES.values())
 TH32CS_SNAPPROCESS = 0x00000002

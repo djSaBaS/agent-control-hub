@@ -192,6 +192,10 @@ class PlatformSnapshot(BaseModel):
     cost_today: float | None = Field(default=None, ge=0)
     weekly_remaining_pct: int | None = Field(default=None, ge=0, le=100)
     rolling_remaining_pct: int | None = Field(default=None, ge=0, le=100)
+    # No confundir la cuota mensual de Copilot con las ventanas de Codex.
+    monthly_remaining_pct: int | None = Field(
+        default=None, ge=0, le=100, exclude_if=lambda value: value is None
+    )
     next_reset_at: datetime | None = None
     active_agents: int = Field(default=0, ge=0)
     agents: list[AgentSnapshot] = Field(default_factory=list)

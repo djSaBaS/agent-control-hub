@@ -99,3 +99,51 @@ def test_process_presence_is_independent_of_quota_and_worker() -> None:
     assert lines[1] == ("   Cuota sin actualizar", widget.MUTED)
     assert ("   Aplicación: no detectada", widget.MUTED) in lines
     assert widget.build_lines(snapshot, False, NOW)[0][0].startswith("○ ")
+
+
+def test_compact_reset_targets_all_exhausted_windows() -> None:
+    from agent_control_hub.models import RateLimitsSnapshot, RateLimitWindowSnapshot
+
+    snapshot = widget.DeviceSnapshot.model_validate_json(SAMPLE)
+    platform = snapshot.platforms[0]
+    primary_reset, weekly_reset = NOW + timedelta(hours=3), NOW + timedelta(days=4)
+    primary = RateLimitWindowSnapshot(
+        used_percent=0, remaining_percent=100, window_minutes=300, resets_at=primary_reset
+    )
+    weekly = RateLimitWindowSnapshot(
+        used_percent=100, remaining_percent=0, window_minutes=10080, resets_at=weekly_reset
+    )
+    platform.next_reset_at = primary_reset
+    platform.rate_limits = RateLimitsSnapshot(
+        source="test", limit_id="codex", updated_at=NOW, primary=primary, secondary=weekly
+    )
+    expected = f"   Se reactiva: {weekly_reset.astimezone():%d/%m a las %H:%M}"
+    for expanded in (False, True):
+        lines = widget.build_lines(snapshot, expanded, NOW)
+        assert lines[2] == (expected, widget.WARNING)
+        assert all("Reinicio:" not in text for text, _ in lines)
+    primary.remaining_percent = 0
+    assert widget.build_lines(snapshot, False, NOW)[2] == (expected, widget.WARNING)
+
+
+def test_no_stale_or_invented_reset_in_compact_view() -> None:
+    snapshot = widget.DeviceSnapshot.model_validate_json(SAMPLE)
+    snapshot.platforms[0].next_reset_at = NOW - timedelta(seconds=1)
+    assert widget.build_lines(snapshot, False, NOW)[2] == (
+        "   Hora de reinicio no disponible",
+        widget.WARNING,
+    )
+    stale = widget.build_lines(snapshot, False, NOW + timedelta(minutes=5))
+    assert not any("reinicio" in text for text, _ in stale)
+
+
+def test_copilot_displays_month_not_rolling_window() -> None:
+    snapshot = widget.DeviceSnapshot.model_validate_json(SAMPLE)
+    platform = snapshot.platforms[0]
+    platform.platform_id = "copilot"
+    platform.rolling_remaining_pct = 1
+    platform.monthly_remaining_pct = 80
+    assert widget.build_lines(snapshot, False, NOW)[1] == (
+        "   Disponible · mes 80%",
+        widget.QUOTA_AVAILABLE,
+    )

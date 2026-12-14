@@ -78,6 +78,10 @@ def _quota(platform: PlatformSnapshot, snapshot_stale: bool) -> Line:
         platform.rolling_remaining_pct,
         platform.weekly_remaining_pct,
     )
+    labels = ("ventana", "semana")
+    if platform.platform_id == "copilot":
+        values = (platform.monthly_remaining_pct, None)
+        labels = ("mes", "semana")
     if limits is not None:
         values = (
             limits.primary.remaining_percent if limits.primary else None,
@@ -85,7 +89,7 @@ def _quota(platform: PlatformSnapshot, snapshot_stale: bool) -> Line:
         )
     parts = []
     remaining = [value for value in values if value is not None]
-    for label, value in zip(("ventana", "semana"), values, strict=True):
+    for label, value in zip(labels, values, strict=True):
         if value is not None:
             amount = "<1%" if 0 < value < 1 else f"{round(value)}%"
             parts.append(f"{label} {amount}")
@@ -99,11 +103,34 @@ def _quota(platform: PlatformSnapshot, snapshot_stale: bool) -> Line:
     return f"Disponible · {' · '.join(parts)}", QUOTA_AVAILABLE
 
 
-def _detail(platform: PlatformSnapshot) -> list[Line]:
+def _exhausted_reset(platform: PlatformSnapshot, now: datetime) -> Line:
+    """Muestra el desbloqueo efectivo de las ventanas agotadas, no el primer reinicio."""
+
+    limits = platform.rate_limits
+    if limits is not None:
+        due = [
+            window.resets_at
+            for window in (limits.primary, limits.secondary)
+            if window is not None and window.remaining_percent == 0
+        ]
+    elif platform.platform_id in {"antigravity", "copilot"} and platform.next_reset_at is not None:
+        due = [platform.next_reset_at]
+    else:
+        # La fecha genérica de un snapshot antiguo de Codex puede pertenecer
+        # a la ventana que aún está disponible; no usarla para desbloqueo.
+        due = []
+    # Con varias ventanas bloqueadas solo sirve la última hora confirmada.
+    if due and all(reset.tzinfo is not None and reset > now for reset in due):
+        local = max(due).astimezone()
+        return f"   Se reactiva: {local:%d/%m a las %H:%M}", WARNING
+    return "   Hora de reinicio no disponible", WARNING
+
+
+def _detail(platform: PlatformSnapshot, show_reset: bool) -> list[Line]:
     """Bloque ampliado de una plataforma. Los campos vacíos se omiten."""
 
     task = platform.task
-    reset = platform.next_reset_at
+    reset = platform.next_reset_at if show_reset else None
     fields = [
         ("Proyecto", platform.project.display_name if platform.project else None),
         ("Modelo", platform.session.model_name if platform.session else None),
@@ -140,17 +167,27 @@ def build_lines(
         quota, color = _quota(platform, stale or worker_stopped)
         opened = application_is_open(platform.platform_id, processes)
         dot = "○" if opened is None else "●"
+        status = (
+            "app abierta"
+            if opened and platform.status.value == "offline"
+            else platform.status.value
+        )
         lines.append(
             (
-                f"{dot} {platform.display_name}  [{platform.status.value}]",
+                f"{dot} {platform.display_name}  [{status}]",
                 QUOTA_AVAILABLE if opened else MUTED,
             )
         )
         lines.append((f"   {quota}", color))
+        exhausted = color == QUOTA_EXHAUSTED
+        if exhausted:
+            lines.append(_exhausted_reset(platform, now))
         if expanded:
             presence = {True: "abierta", False: "no detectada", None: "sin comprobar"}
             lines.append((f"   Aplicación: {presence[opened]}", MUTED))
-            lines += _detail(platform)
+            lines += _detail(
+                platform, show_reset=not exhausted and not stale and not worker_stopped
+            )
 
     if expanded:
         lines += [(f"⚠ {a.title}: {a.message}", WARNING) for a in snapshot.alerts[-3:]]

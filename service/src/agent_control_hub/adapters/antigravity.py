@@ -5,6 +5,8 @@ import json
 import os
 import shutil
 import subprocess
+from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 from time import monotonic
 
@@ -14,14 +16,14 @@ from agent_control_hub.models import AgentState, PlatformSnapshot
 WINDOWS = {"gemini-5h": "rolling_remaining_pct", "gemini-weekly": "weekly_remaining_pct"}
 
 
-def parse_usage(raw: bytes) -> dict[str, int]:
+def _parse_quotas(raw: bytes) -> dict[str, tuple[int, datetime | None]]:
     """Lee solo ventanas Gemini confirmadas; no interpreta texto libre ni otros grupos."""
     try:
         envelope = json.loads(raw)
         if envelope["status"] != "SUCCESS" or envelope["command"]["name"] != "usage":
             return {}
         groups = envelope["command"]["data"]["groups"]
-        result: dict[str, int] = {}
+        result: dict[str, tuple[int, datetime | None]] = {}
         seen: set[str] = set()
         for group in groups:
             for bucket in group["buckets"]:
@@ -36,10 +38,36 @@ def parse_usage(raw: bytes) -> dict[str, int]:
                     continue
                 # Nunca redondear una fracción positiva a cero.
                 if type(fraction) in (float, int) and 0 <= fraction <= 1:
-                    result[name] = max(1, int(fraction * 100)) if fraction else 0
+                    pct = max(1, int(fraction * 100)) if fraction else 0
+                    reset = None
+                    value = bucket.get("reset_time")
+                    if isinstance(value, str):
+                        with suppress(ValueError):
+                            timestamp = datetime.fromisoformat(value)
+                            if timestamp.tzinfo is not None:
+                                reset = timestamp
+                    result[name] = pct, reset
         return result
     except (ValueError, KeyError, TypeError, AttributeError):
         return {}
+
+
+def parse_usage(raw: bytes) -> dict[str, int]:
+    """Expone los porcentajes sin mezclar la hora del otro grupo de cuotas."""
+
+    return {name: pct for name, (pct, _) in _parse_quotas(raw).items()}
+
+
+def _next_reset(quotas: dict[str, tuple[int, datetime | None]]) -> datetime | None:
+    """Solo anuncia recuperación si se conoce el reinicio de todas las ventanas agotadas."""
+
+    exhausted = [reset for pct, reset in quotas.values() if pct == 0]
+    if exhausted:
+        if None in exhausted:
+            return None
+        return max(reset for reset in exhausted if reset is not None)
+    upcoming = [reset for _, reset in quotas.values() if reset is not None]
+    return min(upcoming, default=None)
 
 
 class AntigravityAdapter(PlatformAdapter):
@@ -54,7 +82,7 @@ class AntigravityAdapter(PlatformAdapter):
     def platform_id(self) -> str:
         return "antigravity"
 
-    def _query(self, executable: str) -> dict[str, int]:
+    def _query(self, executable: str) -> dict[str, tuple[int, datetime | None]]:
         try:
             completed = subprocess.run(
                 [executable, "usage", "--json"],
@@ -67,26 +95,41 @@ class AntigravityAdapter(PlatformAdapter):
             )
         except (OSError, subprocess.SubprocessError):
             return {}
-        return parse_usage(completed.stdout) if len(completed.stdout) <= 64 * 1024 else {}
+        return _parse_quotas(completed.stdout) if len(completed.stdout) <= 64 * 1024 else {}
+
+    def _executable(self) -> str | None:
+        """Resuelve la CLI oficial sin depender del PATH de pythonw."""
+
+        if self._cli_path is not None:
+            candidates = [self._cli_path]
+        elif os.name == "nt":
+            appdata = os.environ.get("LOCALAPPDATA")
+            candidates = [Path(appdata) / "agy" / "bin" / "agy.exe"] if appdata else []
+            on_path = shutil.which("agy.exe")
+            if on_path:
+                candidates.append(Path(on_path))
+        else:
+            on_path = shutil.which("agy")
+            candidates = [Path(on_path)] if on_path else []
+        # Nunca ejecutar envoltorios en Windows ni caminos relativos.
+        for path in candidates:
+            if (
+                path.is_absolute()
+                and (os.name != "nt" or path.suffix.casefold() == ".exe")
+                and path.is_file()
+            ):
+                return str(path)
+        return None
 
     async def collect(self) -> PlatformSnapshot:
         if self._last is not None and monotonic() < self._next_refresh:
             return self._last
-        if self._cli_path is None:
-            executable = shutil.which("agy")
-        else:
-            # La configuración debe señalar un ejecutable local con una ruta
-            # absoluta; no ejecutar rutas relativas ni buscar sustitutos.
-            path = self._cli_path
-            executable = str(path) if path.is_absolute() and path.is_file() else None
-        # No ejecutar envoltorios de comandos en Windows.
-        if os.name == "nt" and executable and Path(executable).suffix.lower() != ".exe":
-            executable = None
+        executable = self._executable()
         values = await asyncio.to_thread(self._query, executable) if executable else {}
         if values:
             message = "Cuota consultada"
         elif not executable:
-            message = "CLI no encontrada: comprueba agy."
+            message = "CLI no encontrada: instala Antigravity CLI (agy)."
         else:
             message = "Sin datos: comprueba agy usage --json."
         self._last = PlatformSnapshot(
@@ -94,8 +137,9 @@ class AntigravityAdapter(PlatformAdapter):
             display_name="Gemini · Antigravity",
             status=AgentState.IDLE if executable else AgentState.OFFLINE,
             status_message=message,
-            rolling_remaining_pct=values.get("rolling_remaining_pct"),
-            weekly_remaining_pct=values.get("weekly_remaining_pct"),
+            rolling_remaining_pct=values.get("rolling_remaining_pct", (None, None))[0],
+            weekly_remaining_pct=values.get("weekly_remaining_pct", (None, None))[0],
+            next_reset_at=_next_reset(values),
         )
         self._next_refresh = monotonic() + 300
         return self._last
