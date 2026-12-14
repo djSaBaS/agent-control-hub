@@ -85,7 +85,8 @@ class CopilotAdapter(PlatformAdapter):
             status=AgentState.IDLE,
             status_message=(
                 f"Créditos consumidos este mes: {used:g}"
-                if used is not None else "Cuota no disponible"
+                if used is not None
+                else "Cuota no disponible"
             ),
             # No declara agentes activos sin una fuente oficial.
             active_agents=0,
