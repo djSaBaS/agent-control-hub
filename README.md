@@ -2,6 +2,8 @@
 
 Controlador físico y servicio local para supervisar agentes de inteligencia artificial desde dispositivos M5Stack.
 
+En Windows, consulta la [guía del widget de escritorio](docs/widget.md) para abrirlo sin consolas.
+
 ![Concepto de interfaz](docs/assets/interface-concept.png)
 
 ## Objetivo
