@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Widget: migra al SDK oficial de Copilot 2.x para conectar con CLI de protocolo 4 sin volver a iniciar sesión.
+
 - Widget: hora de reinicio en amarillo, presencia de GitHub Copilot de escritorio, detección de la ruta oficial de Antigravity CLI y cuota de Chat opcional mediante el SDK de GitHub.
 
 - Widget: conserva los cuatro paneles en cada ZIP, separa presencia de cuota y mantiene visible el diagnóstico si el servicio se detiene.

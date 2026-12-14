@@ -54,11 +54,17 @@ async def query_chat_quota(executable: str) -> tuple[int, datetime | None] | Non
         # El SDK es opcional; la ruta explícita impide descargar una CLI implícita.
         sdk = import_module("copilot")
         rpc = import_module("copilot.rpc")
-        client = sdk.CopilotClient(
-            connection=sdk.RuntimeConnection.for_stdio(path=executable),
+        # SDK 2.x usa protocolo 4. El modo coding-agent conserva el inicio
+        # de sesión de la CLI, pero aquí nunca se crea una sesión de agente.
+        runtime = sdk.RuntimeConnection.for_spawned_stdio(
+            path=executable,
             env={k: v for k, v in os.environ.items() if k.upper() not in _TOKEN_ENV},
-            use_logged_in_user=True,
-            log_level="error",
+        )
+        client = sdk.CopilotClient(
+            mode="coding-agent",
+            runtime=runtime,
+            github={"use_logged_in_user": True},
+            observability={"log_level": "error"},
         )
         try:
             async with asyncio.timeout(12):
@@ -77,7 +83,7 @@ async def query_chat_quota(executable: str) -> tuple[int, datetime | None] | Non
             # Solo se termina el proceso que abrió este conector, nunca el IDE
             # ni una CLI interactiva del usuario.
             with suppress(Exception):
-                await client.force_stop()
+                await asyncio.wait_for(client.force_stop(), timeout=5)
     except Exception:
         # No publicar trazas del SDK que puedan incluir detalles de la cuenta.
         return None

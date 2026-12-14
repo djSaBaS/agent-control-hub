@@ -154,16 +154,19 @@ def test_copilot_sdk_asks_only_for_quota_and_releases_cli(
 
             return SimpleNamespace(account=SimpleNamespace(get_quota=get_quota))
 
+    def make_runtime(*, path: str, env: dict[str, str]) -> str:
+        assert not {"GH_TOKEN", "COPILOT_GITHUB_TOKEN"} & env.keys()
+        return path
+
     def make_client(**options: object) -> Client:
-        assert options["connection"] == path
-        assert options["use_logged_in_user"] is True
-        assert isinstance(options["env"], dict)
-        assert not {"GH_TOKEN", "COPILOT_GITHUB_TOKEN"} & options["env"].keys()
+        assert options["runtime"] == path
+        assert options["mode"] == "coding-agent"
+        assert options["github"] == {"use_logged_in_user": True}
         return Client()
 
     sdk = SimpleNamespace(
         CopilotClient=make_client,
-        RuntimeConnection=SimpleNamespace(for_stdio=lambda *, path: path),
+        RuntimeConnection=SimpleNamespace(for_spawned_stdio=make_runtime),
     )
     rpc = SimpleNamespace(AccountGetQuotaRequest=dict)
     monkeypatch.setattr(

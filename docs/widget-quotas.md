@@ -13,7 +13,10 @@ de escritorio no equivale a disponer de una CLI autenticada para consultar la cu
   Para leer el saldo mensual de Chat instala el extra opcional
   (`python -m pip install -e ".[copilot]"` desde `service`)
   y abre sesión en la [CLI oficial de GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli)
-  con la misma cuenta que usa la app. Usa el comando `copilot` y luego `/login`
+  con la misma cuenta que usa la app. El extra instala Microsoft Copilot SDK
+  2.x (protocolo 4, comprobado con CLI 1.0.125). Usa un entorno virtual nuevo
+  si venías del ZIP con `github-copilot-sdk`: ambos paquetes comparten el
+  módulo `copilot`. El inicio de sesión de la CLI se conserva. Usa el comando `copilot` y luego `/login`
   si lo solicita. El widget solo consulta
   [`account.getQuota`](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing#account-quota-and-premium-interactions)
   por stdio; no crea sesiones de agente, no envía prompts, no instala la CLI
