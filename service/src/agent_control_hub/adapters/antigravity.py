@@ -62,7 +62,7 @@ class AntigravityAdapter(PlatformAdapter):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 timeout=12,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except (OSError, subprocess.SubprocessError):
             return {}
