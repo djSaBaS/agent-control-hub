@@ -12,6 +12,7 @@ from agent_control_hub.models import (
     DeviceSnapshot,
     RateLimitsSnapshot,
     RateLimitWindowSnapshot,
+    SessionInfo,
     TaskInfo,
 )
 from agent_control_hub.widget_preferences import Preferences, load_preferences, save_preferences
@@ -152,3 +153,28 @@ def test_preferences_roundtrip_and_bounds(tmp_path: Path) -> None:
     assert load_preferences(path) == Preferences()
     path.write_text("x" * 4097, encoding="utf-8")
     assert load_preferences(path) == Preferences()
+
+
+def test_gemini_stale_value_has_no_bar_or_reset_warning() -> None:
+    snapshot = sample()
+    p = snapshot.platforms[0]
+    p.platform_id = "antigravity"
+    p.weekly_remaining_pct = None
+    p.status_reason = "quota_stale"
+    p.status_message = "Última lectura (antigua): Semana 94%\nAntigravity no respondió a tiempo."
+    card = make_dashboard(snapshot, NOW).cards[0]
+    assert card.quotas == () and card.warning == ""
+    assert card.quota_message == "Última lectura (antigua): Semana 94%"
+    assert "Antigravity no respondió a tiempo." in dict(card.details)["Diagnóstico"]
+
+
+def test_hermes_indicates_provider_instead_of_inventing_quota() -> None:
+    snapshot = sample()
+    p = snapshot.platforms[0]
+    p.platform_id = "hermes"
+    p.weekly_remaining_pct = None
+    p.session = SessionInfo(session_id="test", started_at=NOW, model_provider="nous")
+    card = make_dashboard(snapshot, NOW).cards[0]
+    assert card.quotas == ()
+    assert "Nous" in card.quota_message and "/usage" in card.quota_message
+    assert dict(card.details)["Proveedor"] == "nous"

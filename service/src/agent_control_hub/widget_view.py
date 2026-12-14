@@ -175,6 +175,7 @@ def _details(
         ("Aplicación", PRESENCE[present]),
         ("Proyecto", platform.project.display_name if platform.project else None),
         ("Modelo", platform.session.model_name if platform.session else None),
+        ("Proveedor", platform.session.model_provider if platform.session else None),
         ("Objetivo", task.objective if task else None),
         ("Actividad", task.activity if task else None),
         ("Último resultado", result),
@@ -196,6 +197,20 @@ def _details(
         if len(seen) == 3:
             break
     return tuple(clean)
+
+
+def _quota_message(platform: PlatformSnapshot, available: bool) -> str:
+    if not available:
+        return "Cuota sin actualizar"
+    if platform.platform_id == "antigravity" and platform.status_reason == "quota_stale":
+        return preview((platform.status_message or "").partition("\n")[0])
+    if platform.platform_id == "hermes" and platform.session:
+        provider = platform.session.model_provider
+        if provider and provider.casefold() == "nous":
+            return "Cuota de Nous · consulta /usage en Hermes"
+        if provider:
+            return "Cuota del proveedor · consulta /usage en Hermes"
+    return "Cuota no disponible"
 
 
 def make_dashboard(
@@ -231,7 +246,7 @@ def make_dashboard(
                 status,
                 color,
                 quotas,
-                "Cuota no disponible" if available else "Cuota sin actualizar",
+                _quota_message(platform, bool(available)),
                 _reset_warning(platform, now) if exhausted else "",
                 _details(platform, present, bool(not available), exhausted),
                 clean_text(platform.task.last_result if platform.task else None),

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
@@ -16,40 +17,69 @@ from agent_control_hub.models import AgentState, PlatformSnapshot
 WINDOWS = {"gemini-5h": "rolling_remaining_pct", "gemini-weekly": "weekly_remaining_pct"}
 
 
-def _parse_quotas(raw: bytes) -> dict[str, tuple[int, datetime | None]]:
-    """Lee solo ventanas Gemini confirmadas; no interpreta texto libre ni otros grupos."""
+QuotaValues = dict[str, tuple[int, datetime | None]]
+_REFRESH_SECONDS = 300
+_RETRY_SECONDS = (45, 120, 300)
+_MAX_LAST_AGE = 600
+
+
+@dataclass(frozen=True)
+class QuotaRead:
+    """Resultado normalizado; nunca contiene stdout, stderr ni tokens."""
+
+    values: QuotaValues
+    issue: str = ""
+
+
+def _decode_usage(raw: bytes) -> QuotaRead:
+    """Valida las ventanas Gemini sin mezclar otros grupos o estados."""
+
+    if len(raw) > 64 * 1024:
+        return QuotaRead({}, "La respuesta de Antigravity superó el límite de tamaño.")
     try:
         envelope = json.loads(raw)
-        if envelope["status"] != "SUCCESS" or envelope["command"]["name"] != "usage":
-            return {}
+    except (ValueError, UnicodeError):
+        return QuotaRead({}, "Antigravity no devolvió JSON utilizable.")
+    try:
+        if envelope["status"] != "SUCCESS":
+            return QuotaRead({}, "Antigravity no confirmó la consulta de cuota.")
+        if envelope["command"]["name"] != "usage":
+            return QuotaRead({}, "Respuesta de cuota de Antigravity no reconocida.")
         groups = envelope["command"]["data"]["groups"]
-        result: dict[str, tuple[int, datetime | None]] = {}
-        seen: set[str] = set()
+        result: QuotaValues = {}
+        duplicates: set[str] = set()
         for group in groups:
             for bucket in group["buckets"]:
                 name = WINDOWS.get(bucket.get("id"))
                 fraction = bucket.get("remaining_fraction")
-                if name is None:
+                if name is None or bucket.get("disabled", False) is not False:
                     continue
-                if name in seen:
-                    return {}
-                seen.add(name)
-                if bucket.get("disabled", False) is not False:
+                if type(fraction) not in (float, int) or not 0 <= fraction <= 1:
                     continue
-                # Nunca redondear una fracción positiva a cero.
-                if type(fraction) in (float, int) and 0 <= fraction <= 1:
-                    pct = max(1, int(fraction * 100)) if fraction else 0
-                    reset = None
-                    value = bucket.get("reset_time")
-                    if isinstance(value, str):
-                        with suppress(ValueError):
-                            timestamp = datetime.fromisoformat(value)
-                            if timestamp.tzinfo is not None:
-                                reset = timestamp
-                    result[name] = pct, reset
-        return result
+                pct = max(1, int(fraction * 100)) if fraction else 0
+                reset = None
+                value = bucket.get("reset_time")
+                if isinstance(value, str):
+                    with suppress(ValueError):
+                        timestamp = datetime.fromisoformat(value)
+                        if timestamp.tzinfo is not None:
+                            reset = timestamp
+                if name in result:
+                    duplicates.add(name)
+                result[name] = pct, reset
+        for name in duplicates:
+            result.pop(name)
+        return (
+            QuotaRead(result)
+            if result
+            else QuotaRead({}, "Antigravity no devolvió ventanas Gemini válidas.")
+        )
     except (ValueError, KeyError, TypeError, AttributeError):
-        return {}
+        return QuotaRead({}, "Formato de cuota de Antigravity no reconocido.")
+
+
+def _parse_quotas(raw: bytes) -> QuotaValues:
+    return _decode_usage(raw).values
 
 
 def parse_usage(raw: bytes) -> dict[str, int]:
@@ -58,7 +88,7 @@ def parse_usage(raw: bytes) -> dict[str, int]:
     return {name: pct for name, (pct, _) in _parse_quotas(raw).items()}
 
 
-def _next_reset(quotas: dict[str, tuple[int, datetime | None]]) -> datetime | None:
+def _next_reset(quotas: QuotaValues) -> datetime | None:
     """Solo anuncia recuperación si se conoce el reinicio de todas las ventanas agotadas."""
 
     exhausted = [reset for pct, reset in quotas.values() if pct == 0]
@@ -77,12 +107,16 @@ class AntigravityAdapter(PlatformAdapter):
         self._cli_path = cli_path
         self._next_refresh = 0.0
         self._last: PlatformSnapshot | None = None
+        self._last_valid: tuple[float, QuotaValues] | None = None
+        self._last_executable: str | None = None
+        self._failures = 0
+        self._issue = ""
 
     @property
     def platform_id(self) -> str:
         return "antigravity"
 
-    def _query(self, executable: str) -> dict[str, tuple[int, datetime | None]]:
+    def _query(self, executable: str) -> QuotaRead:
         try:
             completed = subprocess.run(
                 [executable, "usage", "--json"],
@@ -93,9 +127,13 @@ class AntigravityAdapter(PlatformAdapter):
                 timeout=12,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except (OSError, subprocess.SubprocessError):
-            return {}
-        return _parse_quotas(completed.stdout) if len(completed.stdout) <= 64 * 1024 else {}
+        except subprocess.TimeoutExpired:
+            return QuotaRead({}, "Antigravity no respondió a tiempo.")
+        except subprocess.CalledProcessError:
+            return QuotaRead({}, "Falló agy usage; comprueba la sesión o la conexión.")
+        except OSError:
+            return QuotaRead({}, "No se pudo ejecutar Antigravity CLI.")
+        return _decode_usage(completed.stdout)
 
     def _executable(self) -> str | None:
         """Resuelve la CLI oficial sin depender del PATH de pythonw."""
@@ -121,25 +159,61 @@ class AntigravityAdapter(PlatformAdapter):
                 return str(path)
         return None
 
-    async def collect(self) -> PlatformSnapshot:
-        if self._last is not None and monotonic() < self._next_refresh:
-            return self._last
-        executable = self._executable()
-        values = await asyncio.to_thread(self._query, executable) if executable else {}
-        if values:
-            message = "Cuota consultada"
-        elif not executable:
-            message = "CLI no encontrada: instala Antigravity CLI (agy)."
-        else:
-            message = "Sin datos: comprueba agy usage --json."
-        self._last = PlatformSnapshot(
+    def _snapshot(self, executable: str | None, reading: QuotaRead, now: float) -> PlatformSnapshot:
+        """El último dato queda solo como texto antiguo; nunca activa alertas o barras."""
+
+        values = reading.values
+        reason = None
+        message = "Cuota consultada" if values else reading.issue
+        if not values and self._last_valid is not None:
+            checked_at, previous = self._last_valid
+            if now - checked_at < _MAX_LAST_AGE:
+                labels = {"rolling_remaining_pct": "Ventana", "weekly_remaining_pct": "Semana"}
+                parts = " · ".join(f"{labels[key]} {quota[0]}%" for key, quota in previous.items())
+                reason = "quota_stale"
+                message = f"Última lectura (antigua): {parts}\n{reading.issue}"
+        return PlatformSnapshot(
             platform_id=self.platform_id,
             display_name="Gemini · Antigravity",
             status=AgentState.IDLE if executable else AgentState.OFFLINE,
+            status_reason=reason,
             status_message=message,
             rolling_remaining_pct=values.get("rolling_remaining_pct", (None, None))[0],
             weekly_remaining_pct=values.get("weekly_remaining_pct", (None, None))[0],
             next_reset_at=_next_reset(values),
         )
-        self._next_refresh = monotonic() + 300
+
+    async def collect(self) -> PlatformSnapshot:
+        now = monotonic()
+        if self._last is not None and now < self._next_refresh:
+            if (
+                self._last.status_reason == "quota_stale"
+                and self._last_valid is not None
+                and now - self._last_valid[0] >= _MAX_LAST_AGE
+            ):
+                self._last_valid = None
+                self._last = self._snapshot(self._last_executable, QuotaRead({}, self._issue), now)
+            return self._last
+        executable = self._executable()
+        if executable != self._last_executable:
+            self._last_valid = None
+            self._failures = 0
+        self._last_executable = executable
+        if executable:
+            reading = await asyncio.to_thread(self._query, executable)
+        else:
+            reading = QuotaRead({}, "CLI no encontrada: instala Antigravity CLI (agy).")
+        now = monotonic()
+        self._issue = reading.issue
+        if reading.values:
+            self._last_valid = now, reading.values
+            self._failures = 0
+            interval = _REFRESH_SECONDS
+        elif executable:
+            interval = _RETRY_SECONDS[min(self._failures, len(_RETRY_SECONDS) - 1)]
+            self._failures = min(self._failures + 1, len(_RETRY_SECONDS))
+        else:
+            interval = _REFRESH_SECONDS
+        self._next_refresh = now + interval
+        self._last = self._snapshot(executable, reading, now)
         return self._last

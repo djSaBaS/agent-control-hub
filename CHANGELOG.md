@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cuotas: Gemini conserva temporalmente la última lectura como antigua y reintenta fallos; Hermes distingue su proveedor y remite a /usage.
+
 - Widget: rediseño Fluent en Tkinter, modo de una sola línea, cuotas con barras, detalles por agente y preferencias persistentes. Se conserva la monitorización de los proveedores.
 
 - Widget: migra al SDK oficial de Copilot 2.x para conectar con CLI de protocolo 4 sin volver a iniciar sesión.

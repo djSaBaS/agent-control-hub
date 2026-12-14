@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pytest import MonkeyPatch
 
-from agent_control_hub.adapters.antigravity import AntigravityAdapter, parse_usage
+from agent_control_hub.adapters.antigravity import AntigravityAdapter, QuotaRead, parse_usage
 from agent_control_hub.adapters.copilot import read_monthly_usage
 
 
@@ -43,9 +43,9 @@ def test_antigravity_diagnostic_and_explicit_executable(
     executable = tmp_path / "agy.exe"
     calls: list[str] = []
 
-    def query(_adapter: AntigravityAdapter, command: str) -> dict[str, tuple[int, datetime | None]]:
+    def query(_adapter: AntigravityAdapter, command: str) -> QuotaRead:
         calls.append(command)
-        return {"weekly_remaining_pct": (100, None)}
+        return QuotaRead({"weekly_remaining_pct": (100, None)})
 
     monkeypatch.setattr(AntigravityAdapter, "_query", query)
     missing = asyncio.run(AntigravityAdapter(executable).collect())
@@ -176,3 +176,75 @@ def test_copilot_sdk_asks_only_for_quota_and_releases_cli(
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "prueba")
     assert asyncio.run(copilot_quota.query_chat_quota(path)) == (72, None)
     assert calls == ["start", "quota", "stop"]
+
+
+def test_antigravity_keeps_last_reading_only_as_stale_then_recovers(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    from agent_control_hub.adapters import antigravity
+
+    clock = [0.0]
+    executable = tmp_path / "agy.exe"
+    executable.touch()
+    reads = [
+        QuotaRead({"weekly_remaining_pct": (94, None)}),
+        QuotaRead({}, "Antigravity no respondió a tiempo."),
+        QuotaRead({"weekly_remaining_pct": (88, None)}),
+    ]
+    monkeypatch.setattr(antigravity, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(AntigravityAdapter, "_query", lambda *_args: reads.pop(0))
+    adapter = AntigravityAdapter(executable)
+    assert asyncio.run(adapter.collect()).weekly_remaining_pct == 94
+    clock[0] = 300
+    missed = asyncio.run(adapter.collect())
+    assert missed.status_reason == "quota_stale"
+    assert missed.weekly_remaining_pct is None
+    assert "Semana 94%" in (missed.status_message or "")
+    clock[0] = 344
+    assert asyncio.run(adapter.collect()) == missed
+    clock[0] = 345
+    recovered = asyncio.run(adapter.collect())
+    assert recovered.status_reason is None and recovered.weekly_remaining_pct == 88
+
+
+def test_antigravity_expired_fallback_is_not_shown_or_queried_twice(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    from agent_control_hub.adapters import antigravity
+
+    clock = [0.0]
+    executable = tmp_path / "agy.exe"
+    executable.touch()
+    reads = [QuotaRead({"weekly_remaining_pct": (100, None)})] + [
+        QuotaRead({}, "Antigravity no respondió a tiempo.")
+    ] * 3
+    monkeypatch.setattr(antigravity, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(AntigravityAdapter, "_query", lambda *_args: reads.pop(0))
+    adapter = AntigravityAdapter(executable)
+    for check_time in (0, 300, 345, 465):
+        clock[0] = check_time
+        asyncio.run(adapter.collect())
+    clock[0] = 600
+    expired = asyncio.run(adapter.collect())
+    assert expired.status_reason is None
+    assert expired.weekly_remaining_pct is None
+    assert expired.status_message == "Antigravity no respondió a tiempo."
+
+
+def test_antigravity_ignores_disabled_copy_and_keeps_independent_window() -> None:
+    buckets = [
+        {"id": "gemini-weekly", "remaining_fraction": 0.8, "disabled": True},
+        {"id": "gemini-weekly", "remaining_fraction": 0.6},
+        {"id": "gemini-5h", "remaining_fraction": 0},
+        {"id": "gemini-5h", "remaining_fraction": 1},
+    ]
+    payload = {
+        "status": "SUCCESS",
+        "command": {
+            "name": "usage",
+            "data": {
+                "groups": [{"buckets": buckets}],
+            },
+        },
+    }
+    assert parse_usage(json.dumps(payload).encode()) == {"weekly_remaining_pct": 60}

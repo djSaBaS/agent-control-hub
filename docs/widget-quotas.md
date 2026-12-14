@@ -8,7 +8,15 @@ de escritorio no equivale a disponer de una CLI autenticada para consultar la cu
   y después el ejecutable en PATH. Si se instaló en otro lugar, configura
   `platforms.antigravity.antigravity_cli_path` con su ruta absoluta. Verifica
   con `agy usage --json` en la CLI. Solo se leen las ventanas Gemini de 5 h
-  y semanal. La instalación del IDE no incorpora necesariamente la CLI.
+  y semanal. La instalación del IDE no incorpora necesariamente la CLI. Si una
+  consulta falla, comprueba los detalles de la tarjeta. El widget reintenta tras
+  45 segundos, luego 2 minutos y después cada 5 minutos. Durante un máximo de
+  10 minutos desde la última lectura válida, muestra ese dato marcado como antiguo
+  sin dibujar una barra vigente ni anunciar un reinicio.
+- **Hermes**: este widget lee actividad, modelo y proveedor, no un saldo único.
+  La cuota depende del proveedor de la sesión. Consulta `/usage` dentro de
+  Hermes si ofrece límites de cuenta o créditos de Nous. El conector no lee
+  credenciales ni convierte tokens de una conversación en cuota mensual.
 - **GitHub Copilot**: la bolita reconoce la app de escritorio y la CLI.
   Para leer el saldo mensual de Chat instala el extra opcional
   (`python -m pip install -e ".[copilot]"` desde `service`)
