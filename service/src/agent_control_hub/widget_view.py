@@ -111,6 +111,7 @@ class CardView:
     warning: str
     details: tuple[tuple[str, str], ...]
     result: str
+    severity: int = 0
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,14 @@ class Dashboard:
     cards: tuple[CardView, ...]
     title: str
     warning: str = ""
+
+    @property
+    def alert(self) -> CardView | None:
+        return max(
+            (card for card in self.cards if card.severity),
+            key=lambda card: card.severity,
+            default=None,
+        )
 
     @property
     def all_closed(self) -> bool:
@@ -213,11 +222,21 @@ def _quota_message(platform: PlatformSnapshot, available: bool) -> str:
     return "Cuota no disponible"
 
 
+CONTEXT_ACTIONS = {
+    "hermes": "Usa /compress para seguir o /new para otra tarea.",
+    "claude": "Usa /compact para seguir o /clear para otra tarea.",
+    "codex": "Usa /compact para seguir o inicia otra conversación.",
+    "qwen-code": "Usa /compress para seguir o inicia otra conversación.",
+}
+
+
 def make_dashboard(
     snapshot: DeviceSnapshot | None,
     now: datetime,
     processes: frozenset[str] | None = None,
     worker_error: str | None = None,
+    hidden_agents: tuple[str, ...] = (),
+    live_metric_ids: frozenset[str] = frozenset(),
 ) -> Dashboard:
     if snapshot is None:
         return Dashboard((), "Sin captura", worker_error or "Esperando datos del servicio…")
@@ -229,12 +248,42 @@ def make_dashboard(
         warning = preview(snapshot.alerts[-1].title, 100)
     cards: list[CardView] = []
     for platform in snapshot.platforms:
+        if platform.platform_id in hidden_agents:
+            continue
         present = application_is_open(platform.platform_id, processes)
         available = not (
-            stale or worker_error or (platform.rate_limits and platform.rate_limits.is_stale)
+            ((stale or worker_error) and platform.platform_id not in live_metric_ids)
+            or (platform.rate_limits and platform.rate_limits.is_stale)
         )
         quotas = _quotas(platform) if available else ()
         exhausted = any(quota.percent == 0 for quota in quotas)
+        context = platform.usage.context_used_percent_estimated if platform.usage else None
+        context_text = ""
+        context_warning = ""
+        # Never turn historical token totals or a closed session into a context alert.
+        if (
+            available
+            and context is not None
+            and (present is not False or platform.platform_id in live_metric_ids)
+        ):
+            prefix = (
+                "Contexto"
+                if platform.usage and platform.usage.context_estimation_method == "reported"
+                else "Contexto estimado"
+            )
+            context_text = f"{prefix}: {round(context)}%"
+            if context >= 80 and platform.platform_id in CONTEXT_ACTIONS:
+                context_warning = f"{context_text} · {CONTEXT_ACTIONS[platform.platform_id]}"
+        warning_text = " · ".join(
+            value
+            for value in (_reset_warning(platform, now) if exhausted else "", context_warning)
+            if value
+        )
+        details = _details(platform, present, bool(not available), exhausted)
+        if context_text:
+            details += (("Contexto", context_text),)
+        if available and platform.cost_today is not None:
+            details += (("Coste observado hoy", f"{platform.cost_today:.4f} USD"),)
         status, color = STATUS.get(platform.status, ("Desconocido", style.MUTED))
         if stale or worker_error:
             status, color = "Sin datos recientes", style.MUTED
@@ -247,9 +296,10 @@ def make_dashboard(
                 color,
                 quotas,
                 _quota_message(platform, bool(available)),
-                _reset_warning(platform, now) if exhausted else "",
-                _details(platform, present, bool(not available), exhausted),
+                warning_text,
+                details,
                 clean_text(platform.task.last_result if platform.task else None),
+                2 if exhausted else 1 if context_warning else 0,
             )
         )
     known = sum(c.present is not None for c in cards)

@@ -53,6 +53,12 @@ Clic derecho cierra el widget. Tab y Enter permiten recorrer y activar botones,
 y Esc pliega el panel. La geometría y el estado de fijación se recuerdan en
 `%LOCALAPPDATA%/AgentControlHub/widget-ui.json`, sin guardar datos de agentes.
 
+El engranaje permite elegir agentes visibles y desactivar la animación.
+Un aviso nuevo cambia el color del icono y, si está activada la animación, pulsa
+dos veces sin bloquear el widget. La tarjeta conserva un texto específico y las
+aplicaciones cerradas quedan en pequeño, sin barra. Consulta [qué métricas y
+avisos admite cada integración](widget-metrics.md).
+
 ## Conservar tu configuración entre ZIP
 
 Los cuatro paneles están habilitados en el archivo de la vista previa. Si quieres

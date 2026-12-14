@@ -30,6 +30,7 @@ dev = [
 [project.scripts]
 agent-control = "agent_control_hub.main:run"
 agent-control-widget = "agent_control_hub.widget:run"
+agent-control-widget-metrics = "agent_control_hub.widget_statusline:run"
 
 [tool.setuptools.packages.find]
 where = ["src"]

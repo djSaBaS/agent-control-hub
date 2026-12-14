@@ -15,7 +15,7 @@ from tkinter import font, ttk
 from typing import Any, Literal
 
 from agent_control_hub import widget_style as s
-from agent_control_hub.models import DeviceSnapshot
+from agent_control_hub.models import DeviceSnapshot, PlatformSnapshot
 from agent_control_hub.widget_desktop import WorkArea, absolute_geometry, work_area
 from agent_control_hub.widget_preferences import (
     application_data,
@@ -23,10 +23,11 @@ from agent_control_hub.widget_preferences import (
     preferences_path,
     save_preferences,
 )
-from agent_control_hub.widget_presence import read_windows_processes
+from agent_control_hub.widget_presence import EXECUTABLES, read_windows_processes
+from agent_control_hub.widget_statusline import NAMES, read_statuslines
 from agent_control_hub.widget_style import Metrics
 from agent_control_hub.widget_view import Dashboard, make_dashboard
-from agent_control_hub.widget_widgets import AgentCard, button, label
+from agent_control_hub.widget_widgets import AgentCard, Tooltip, button, label
 
 REFRESH_MS = 2000
 MAX_FILE_BYTES = 1_048_576
@@ -66,6 +67,8 @@ class Widget:
         self.pool = ThreadPoolExecutor(max_workers=2)
         self._presence_result: Future[frozenset[str] | None] | None = None
         self._snapshot_result: Future[DeviceSnapshot | None] | None = None
+        self._metrics_result: Future[tuple[PlatformSnapshot, ...]] | None = None
+        self._metrics: tuple[PlatformSnapshot, ...] = ()
         self._next_presence = 0.0
         self.model: Dashboard | None = None
         self.cards: dict[str, AgentCard] = {}
@@ -79,6 +82,9 @@ class Widget:
         self.drag_pointer = (0, 0)
         self.resize_origin = (0, 0)
         self.dragging = False
+        self._alert_key: tuple[tuple[str, int], ...] = ()
+        self._pulse_job: str | None = None
+        self._settings_window: tk.Toplevel | None = None
 
         root.title("Agentes IA")
         root.overrideredirect(True)
@@ -108,12 +114,14 @@ class Widget:
         icon = tk.Canvas(
             head, width=m.px(25), height=m.px(24), bg=s.CONTROL, bd=0, highlightthickness=0
         )
-        icon.create_line(
+        self.icon = icon
+        self.icon_line = icon.create_line(
             *(m.px(x) for x in (4, 13, 8, 13, 11, 7, 15, 18, 19, 11, 22, 11)),
             fill=s.BLUE,
             width=m.px(2),
         )
         icon.pack(side="left", padx=(0, m.px(7)))
+        self.icon_help = Tooltip(icon, "Agentes IA")
         title = label(head, text="Agentes IA", bg=s.BG, size=11, bold=True)
         title.pack(side="left", padx=(0, m.px(9)))
         self.fold = button(
@@ -122,6 +130,8 @@ class Widget:
         self.fold.pack(side="right")
         self.pin = button(head, "Fijado", self.toggle_pin, "Activar o quitar Siempre visible")
         self.pin.pack(side="right", padx=(0, m.px(4)))
+        settings = button(head, "⚙", self.open_settings, "Configurar aplicaciones y avisos")
+        settings.pack(side="right", padx=(0, m.px(4)))
         self.count = label(head, bg=s.BG, fg=s.MUTED, size=8)
         self.count.pack(side="left")
         for control in (head, icon, title, self.count):
@@ -196,13 +206,42 @@ class Widget:
         if os.name == "nt" and self._presence_result is None and monotonic() >= self._next_presence:
             self._presence_result = self.pool.submit(read_windows_processes)
             self._next_presence = monotonic() + 10
+        if self._metrics_result is not None and self._metrics_result.done():
+            self._metrics = self._metrics_result.result()
+            self._metrics_result = None
+        if self._metrics_result is None:
+            self._metrics_result = self.pool.submit(read_statuslines, datetime.now(UTC))
         self.draw()
         self.root.after(REFRESH_MS, self.refresh)
 
     def draw(self) -> None:
         """Reconcilia por plataforma; no destruye las tarjetas si cambia una cuota."""
 
-        model = make_dashboard(self.snapshot, datetime.now(UTC), self.processes, self.worker_error)
+        snapshot = self.snapshot
+        if self._metrics:
+            platforms = {p.platform_id: p for p in snapshot.platforms} if snapshot else {}
+            for row in self._metrics:
+                old = platforms.get(row.platform_id)
+                platforms[row.platform_id] = (
+                    old.model_copy(update={"usage": row.usage})
+                    if old and row.platform_id == "hermes"
+                    else row
+                )
+            if snapshot:
+                snapshot = snapshot.model_copy(update={"platforms": list(platforms.values())})
+            else:
+                snapshot = DeviceSnapshot(
+                    generated_at=datetime.now(UTC),
+                    platforms=list(platforms.values()),
+                )
+        model = make_dashboard(
+            snapshot,
+            datetime.now(UTC),
+            self.processes,
+            self.worker_error,
+            self.preferences.hidden_agents,
+            frozenset(row.platform_id for row in self._metrics),
+        )
         if self.model is not None and self.model.all_closed != model.all_closed:
             self.list_override = None
             self.quiet_expanded.clear()
@@ -221,8 +260,15 @@ class Widget:
         self.list_visible = (
             not model.all_closed if self.list_override is None else self.list_override
         )
+        self._sync_alert(model)
+        alert = model.alert
         self.count.configure(
-            text=model.warning if not self.list_visible and model.warning else model.title
+            text=("Cuota agotada" if alert.severity == 2 else "Contexto alto")
+            if alert and not self.list_visible
+            else model.warning
+            if not self.list_visible and model.warning
+            else model.title,
+            fg=(s.RED if alert.severity == 2 else s.YELLOW) if alert else s.MUTED,
         )
         self.fold.configure(text="-" if self.list_visible else "+")
         if not self.list_visible:
@@ -261,6 +307,74 @@ class Widget:
             state="normal" if keys else "disabled",
         )
         self._queue_layout()
+
+    def _sync_alert(self, model: Dashboard) -> None:
+        alert = model.alert
+        self.icon_help.text = f"{alert.name}: {alert.warning}" if alert else "Agentes IA"
+        key = tuple(sorted((card.key, card.severity) for card in model.cards if card.severity))
+        if key == self._alert_key:
+            return
+        self._alert_key = key
+        if self._pulse_job is not None:
+            self.root.after_cancel(self._pulse_job)
+            self._pulse_job = None
+        color = (s.RED if alert.severity == 2 else s.YELLOW) if alert else s.BLUE
+
+        def pulse(step: int) -> None:
+            self.icon.itemconfigure(self.icon_line, fill=color if step % 2 == 0 else s.BLUE)
+            self._pulse_job = self.root.after(500, pulse, step + 1) if step < 4 else None
+
+        # Two slow pulses on a new alert; keep the semantic color steady afterwards.
+        if alert and self.preferences.pulse_alerts:
+            pulse(0)
+        else:
+            self.icon.itemconfigure(self.icon_line, fill=color)
+
+    def open_settings(self) -> None:
+        if self._settings_window is not None and self._settings_window.winfo_exists():
+            self._settings_window.lift()
+            return
+        panel = tk.Toplevel(self.root)
+        self._settings_window = panel
+        panel.title("Aplicaciones y avisos")
+        panel.attributes("-topmost", self.preferences.topmost)
+        group = ttk.Frame(panel, padding=14)
+        group.pack(fill="both", expand=True)
+        choices = dict.fromkeys(EXECUTABLES)
+        names = {
+            "codex": "OpenAI Codex",
+            "hermes": "Hermes Agent",
+            "antigravity": "Gemini · Antigravity",
+            "copilot": "GitHub Copilot",
+            **NAMES,
+        }
+        if self.snapshot:
+            names.update({item.platform_id: item.display_name for item in self.snapshot.platforms})
+            choices.update(dict.fromkeys(names))
+        ttk.Label(group, text="Aplicaciones visibles").pack(anchor="w", pady=(0, 5))
+        values = {}
+        for key in choices:
+            option = tk.BooleanVar(panel, value=key not in self.preferences.hidden_agents)
+            values[key] = option
+            ttk.Checkbutton(group, text=names.get(key, key), variable=option).pack(anchor="w")
+        motion = tk.BooleanVar(panel, value=self.preferences.pulse_alerts)
+        ttk.Checkbutton(group, text="Animar el icono al avisar", variable=motion).pack(
+            anchor="w", pady=6
+        )
+
+        def save() -> None:
+            old = set(self.preferences.hidden_agents).difference(values)
+            old.update(key for key, option in values.items() if not option.get())
+            self.preferences.hidden_agents = tuple(sorted(old))
+            self.preferences.pulse_alerts = motion.get()
+            self._save()
+            self.draw()
+            if self.model and not motion.get() and self._pulse_job is not None:
+                self._alert_key = ()
+                self._sync_alert(self.model)
+            panel.destroy()
+
+        ttk.Button(group, text="Guardar", command=save).pack(anchor="e", pady=(6, 0))
 
     def _fit_width(self, event: tk.Event[Any]) -> None:
         self.viewport.itemconfigure(self.inner_id, width=event.width)

@@ -236,6 +236,8 @@ class AgentCard(tk.Canvas):
         self.dot_item = self.dot.create_oval(1, 1, diameter - 1, diameter - 1, outline=s.MUTED)
         self.dot_help = Tooltip(self.dot, PRESENCE[None])
         self.name = label(head, size=11, bold=True)
+        self.normal_name_font = self.name.cget("font")
+        self.small_name_font = (s.FONT, 9)
         self.name.pack(side="left", fill="x", expand=True)
         self.chevron = button(head, "+", toggle, "Mostrar u ocultar detalles del agente")
         self.chevron.pack(side="right")
@@ -320,18 +322,23 @@ class AgentCard(tk.Canvas):
                 outline=dot_color,
             )
             self.dot_help.text = PRESENCE[model.present]
-        if old is None or old.name != model.name:
-            self.name.configure(text=model.name)
+        if old is None or old.name != model.name or old.present != model.present:
+            self.name.configure(
+                text=model.name,
+                font=self.small_name_font if model.present is False else self.normal_name_font,
+            )
         status_text = model.status if show_status else ""
         if self.state.cget("text") != status_text or self.state.cget("fg") != model.status_color:
             self.state.configure(text=status_text, fg=model.status_color)
-        if old is None or len(old.quotas) != len(model.quotas):
+        previous = old.quotas if old and old.present is not False else ()
+        visible = model.quotas if model.present is not False else ()
+        if old is None or old.present != model.present or len(previous) != len(visible):
             self.quota_message.pack_forget()
-            if not model.quotas:
+            if not visible and model.present is not False:
                 self.quota_message.pack(fill="x")
             for index, bar in enumerate(self.bars):
                 bar.pack_forget()
-                if index < len(model.quotas):
+                if index < len(visible):
                     gap = self.metrics.px(10) if index == 0 and len(model.quotas) > 1 else 0
                     bar.pack(side="left", fill="x", expand=True, padx=(0, gap))
         if not model.quotas:

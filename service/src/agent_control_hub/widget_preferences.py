@@ -1,4 +1,4 @@
-"""Preferencias locales: únicamente geometría y modo siempre visible."""
+"""Preferencias locales de geometría, visibilidad y avisos."""
 
 import json
 import os
@@ -18,6 +18,8 @@ class Preferences:
     width: int = style.DEFAULT_WIDTH
     height: int = style.DEFAULT_HEIGHT
     topmost: bool = True
+    hidden_agents: tuple[str, ...] = ()
+    pulse_alerts: bool = True
 
 
 def application_data() -> Path:
@@ -50,12 +52,19 @@ def load_preferences(path: Path) -> Preferences:
         width = _int(data.get("width"), style.MIN_WIDTH, style.MAX_WIDTH, style.DEFAULT_WIDTH)
         height = _int(data.get("height"), style.MIN_HEIGHT, style.MAX_HEIGHT, style.DEFAULT_HEIGHT)
         pinned = data.get("topmost")
+        hidden = data.get("hidden_agents")
         return Preferences(
             x=_int(data.get("x"), -32768, 32768, None),
             y=_int(data.get("y"), -32768, 32768, None),
             width=width if width is not None else style.DEFAULT_WIDTH,
             height=height if height is not None else style.DEFAULT_HEIGHT,
             topmost=pinned if isinstance(pinned, bool) else True,
+            hidden_agents=tuple(
+                key for key in hidden[:40] if isinstance(key, str) and 0 < len(key) <= 40
+            )
+            if isinstance(hidden, list)
+            else (),
+            pulse_alerts=data.get("pulse_alerts") is not False,
         )
     except (OSError, ValueError):
         return Preferences()

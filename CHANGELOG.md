@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Widget: alertas independientes de cuota agotada y contexto al 80 %, icono con dos pulsos
+  opcionales, tarjetas compactas al cerrar la aplicación y selección local de agentes.
+- Widget: exportación voluntaria desde la línea de estado oficial de Claude Code y Qwen Code,
+  e importación local de `Current context` de Hermes; sin leer credenciales ni elevar consumo a cuota.
+
 - Widget: arrastre entre monitores de Windows, lanzador de Terminal para macOS y guía de instalación, demo, cuotas y USB.
 
 - Cuotas: Gemini conserva temporalmente la última lectura como antigua y reintenta fallos; Hermes distingue su proveedor y remite a /usage.

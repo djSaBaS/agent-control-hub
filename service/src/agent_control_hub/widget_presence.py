@@ -9,6 +9,8 @@ from ctypes import wintypes
 # la extensión Copilot estén abiertos.
 EXECUTABLES = {
     "codex": frozenset({"codex.exe"}),
+    "claude": frozenset({"claude.exe"}),
+    "qwen-code": frozenset({"qwen.exe"}),
     "hermes": frozenset({"hermes.exe"}),
     "antigravity": frozenset({"antigravity.exe"}),
     # La aplicación oficial de escritorio usa github.exe; la CLI, copilot.exe.
@@ -106,4 +108,6 @@ def application_is_open(platform_id: str, processes: Set[str] | None) -> bool | 
     names = EXECUTABLES.get(platform_id)
     if processes is None or names is None:
         return None
-    return not names.isdisjoint(processes)
+    detected = not names.isdisjoint(processes)
+    # Node wrappers do not have a dedicated process name; absence is inconclusive.
+    return None if not detected and platform_id in {"claude", "qwen-code"} else detected

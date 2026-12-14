@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot
+from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot, UsageBreakdown
 from agent_control_hub.widget import Widget
 
 
@@ -31,6 +31,7 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
                     display_name="OpenAI Codex",
                     status=AgentState.COMPLETED,
                     weekly_remaining_pct=84,
+                    usage=UsageBreakdown(context_used_percent_estimated=83),
                 ),
                 PlatformSnapshot(
                     platform_id="copilot",
@@ -40,12 +41,14 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
                 ),
             ],
         )
-        widget.processes = frozenset({"github.exe"})
+        widget.processes = frozenset({"github.exe", "codex.exe"})
         widget.draw()
         root.update()
         compact_height = root.winfo_height()
         card = widget.cards["codex"]
         assert card.model is not None
+        assert widget.model and widget.model.alert and widget.model.alert.severity == 1
+        assert "/compact" in card.model.warning
         widget.toggle_card("codex")
         root.update()
         assert widget.cards["codex"].expanded
@@ -56,6 +59,11 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
         assert widget.cards["codex"] is card and card.expanded
         assert widget.cards["copilot"].bars[0].value is not None
         assert widget.cards["copilot"].bars[0].value.percent == 31
+
+        widget.snapshot.platforms[1].monthly_remaining_pct = 0
+        widget.draw()
+        root.update()
+        assert widget.model and widget.model.alert and widget.model.alert.severity == 2
 
         widget.toggle_all()
         root.update()
@@ -69,6 +77,12 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
         root.update()
         assert widget.list_visible and not widget.quiet_expanded
         assert widget.cards["codex"].state.cget("text") == ""
+        assert not widget.cards["codex"].bars[0].winfo_manager()
+        assert not widget.cards["copilot"].bars[0].winfo_manager()
+        assert "Cuota agotada" in widget.cards["copilot"].warning.cget("text")
+        widget.open_settings()
+        assert widget._settings_window is not None
+        assert widget._settings_window.winfo_exists()
 
         widget.toggle_pin()
         assert prefs.exists()
