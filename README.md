@@ -153,3 +153,5 @@ CoreS3 SE es el candidato preferente para una pequeña serie comercial, acompañ
 ## Licencia
 
 Apache License 2.0. Consulta [LICENSE](LICENSE).
+
+Para ampliar el widget, consulta [las cuotas opcionales de Gemini y Copilot](docs/widget-quotas.md).

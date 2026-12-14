@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Widget: integración opcional de la CLI oficial de Antigravity e importación local de créditos consumidos de Copilot.
+
 - Lanzador del widget de Windows sin consolas, con servicio en segundo plano y limpieza al cerrar.
 - Widget de escritorio para Windows (`agent-control-widget`). Ver `docs/widget.md`.
 - Especificación funcional ampliada del producto.

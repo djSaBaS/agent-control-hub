@@ -10,6 +10,7 @@ from agent_control_hub.adapters import (
     MockAdapter,
     PlatformAdapter,
 )
+from agent_control_hub.adapters.antigravity import AntigravityAdapter
 from agent_control_hub.config import ServiceSettings
 
 
@@ -22,6 +23,7 @@ class AdapterSelection:
 
 
 _ADAPTER_FACTORIES: dict[str, Callable[[], PlatformAdapter]] = {
+    "antigravity": AntigravityAdapter,
     "mock": MockAdapter,
     "codex": CodexAdapter,
     "copilot": CopilotAdapter,
@@ -40,7 +42,10 @@ def build_adapter_selection(settings: ServiceSettings) -> AdapterSelection:
         factory = _ADAPTER_FACTORIES.get(platform_id)
         if factory is None:
             raise ValueError(f"Plataforma no soportada: {platform_id}")
-        adapters.append(factory())
+        if platform_id == "copilot":
+            adapters.append(CopilotAdapter(usage_file=platform_settings.copilot_usage_file))
+        else:
+            adapters.append(factory())
         if platform_settings.visible_on_device:
             visible_platform_ids.add(platform_id)
     return AdapterSelection(

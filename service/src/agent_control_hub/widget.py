@@ -104,8 +104,12 @@ def build_lines(snapshot: DeviceSnapshot | None, expanded: bool, now: datetime) 
     for platform in snapshot.platforms:
         color = STATUS_COLORS.get(platform.status.value, TEXT)
         lines.append((f"● {platform.display_name}  [{platform.status.value}]", color))
+        if platform.platform_id == "copilot" and platform.status_message:
+            lines.append((f"   {platform.status_message}", MUTED))
         if quota := _quota(platform):
             lines.append((f"   {quota}", TEXT))
+        elif platform.platform_id == "antigravity" and platform.status_message:
+            lines.append((f"   {platform.status_message}", MUTED))
         if expanded:
             lines += _detail(platform)
 
