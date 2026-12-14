@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Widget: arrastre entre monitores de Windows, lanzador de Terminal para macOS y guía de instalación, demo, cuotas y USB.
+
 - Cuotas: Gemini conserva temporalmente la última lectura como antigua y reintenta fallos; Hermes distingue su proveedor y remite a /usage.
 
 - Widget: rediseño Fluent en Tkinter, modo de una sola línea, cuotas con barras, detalles por agente y preferencias persistentes. Se conserva la monitorización de los proveedores.

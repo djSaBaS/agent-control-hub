@@ -2,12 +2,17 @@
 
 Servicio local de Agent Control Hub. Consulta plataformas mediante adaptadores, normaliza su estado y transmite instantáneas NDJSON a un dispositivo físico o a un archivo local.
 
-## Prueba con datos reales de Codex
+## Empezar
+
+- [Widget para Windows](../docs/widget.md#windows).
+- [Widget y servicio en macOS](../docs/widget-macos.md).
+- [Inicio rápido del servicio sin interfaz](../README.md#inicio-rápido-del-servicio).
+
+## Visor web de Codex con WAMP (Windows)
 
 Desde la raíz del repositorio en Windows:
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\scripts\run-codex-preview.ps1
 ```
 

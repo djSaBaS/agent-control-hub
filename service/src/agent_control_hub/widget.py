@@ -16,7 +16,9 @@ from typing import Any, Literal
 
 from agent_control_hub import widget_style as s
 from agent_control_hub.models import DeviceSnapshot
+from agent_control_hub.widget_desktop import WorkArea, absolute_geometry, work_area
 from agent_control_hub.widget_preferences import (
+    application_data,
     load_preferences,
     preferences_path,
     save_preferences,
@@ -31,8 +33,7 @@ MAX_FILE_BYTES = 1_048_576
 
 
 def default_snapshot_path() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    return Path(base) / "AgentControlHub" / "viewer" / "snapshot.json"
+    return application_data() / "viewer" / "snapshot.json"
 
 
 def load_snapshot(path: Path) -> DeviceSnapshot | None:
@@ -86,6 +87,10 @@ class Widget:
         self._build_header()
         self._build_content()
         root.bind("<Button-3>", lambda _event: root.destroy())
+        if root.tk.call("tk", "windowingsystem") == "aqua":
+            root.bind("<Command-w>", lambda _event: root.destroy())
+            root.bind("<Button-2>", lambda _event: root.destroy())
+            root.bind("<Control-Button-1>", lambda _event: root.destroy())
         root.bind("<Escape>", lambda _event: self.toggle_list())
         root.bind("<Destroy>", self._stop)
         root.bind("<MouseWheel>", self._wheel)
@@ -269,10 +274,18 @@ class Widget:
     def _layout(self) -> None:
         self._layout_pending = False
         m = self.metrics
-        screen_w, screen_h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        width = min(screen_w, m.px(self.preferences.width if self.list_visible else s.MIN_WIDTH))
+        fallback = WorkArea(0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+        primary = work_area(0, 0, fallback)
+        x = self.preferences.x
+        y = self.preferences.y
+        if x is None:
+            x = primary.right - m.px(s.DEFAULT_WIDTH + 20)
+        if y is None:
+            y = primary.top + m.px(20)
+        area = work_area(x + m.px(12), y + m.px(12), fallback)
+        width = min(area.width, m.px(self.preferences.width if self.list_visible else s.MIN_WIDTH))
         rows = max(1, self.inner.winfo_reqheight())
-        limit = min(m.px(self.preferences.height), max(m.px(60), int(screen_h * 0.78)))
+        limit = min(m.px(self.preferences.height), max(m.px(60), int(area.height * 0.78)))
         view_height = min(rows, limit)
         if self.list_visible:
             self.viewport.configure(height=view_height, scrollregion=(0, 0, width, rows))
@@ -286,23 +299,15 @@ class Widget:
             height += view_height + self.toolbar.winfo_reqheight()
             if self.notice.winfo_manager():
                 height += self.notice.winfo_reqheight() + m.px(7)
-        height = min(height, screen_h)
-        x = (
-            self.preferences.x
-            if self.preferences.x is not None
-            else screen_w - m.px(s.DEFAULT_WIDTH + 20)
-        )
-        y = self.preferences.y if self.preferences.y is not None else m.px(20)
-        geometry = (
-            width,
-            height,
-            max(0, min(x, screen_w - width)),
-            max(0, min(y, screen_h - height)),
-        )
+        height = min(height, area.height)
+        # Mientras se arrastra no se encajona al tocar un borde. Al soltar,
+        # se ajusta al área útil del monitor de destino, no a la principal.
+        if not self.dragging:
+            x, y = area.fit(x, y, width, height)
+        geometry = (width, height, x, y)
         if self._placement != geometry:
             self._placement = geometry
-            w, h, x, y = geometry
-            self.root.geometry(f"{w}x{h}+{x}+{y}")
+            self.root.geometry(absolute_geometry(*geometry))
 
     def _scroll(self, amount: int, units: Literal["units", "pages"] = "units") -> None:
         if self.list_visible and self.scroll.winfo_manager():
@@ -356,6 +361,8 @@ class Widget:
 
     def _drag_end(self, _event: tk.Event[Any]) -> None:
         if self.dragging:
+            self.dragging = False
+            self._queue_layout()
             self._save()
         else:
             self.toggle_list()

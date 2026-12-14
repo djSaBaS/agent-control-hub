@@ -1,9 +1,12 @@
-# Widget de Windows
+# Widget de escritorio
 
 Panel de escritorio Tkinter sin dependencias gráficas adicionales. La apariencia
 Fluent usa un fondo oscuro y separa apertura, actividad y cuota restante.
 
-## Abrir solo el widget
+Para macOS, sigue la [guía de Terminal](widget-macos.md). No uses PowerShell ni
+el lanzador `.pyw` allí.
+
+## Windows
 
 Desde la raíz del repositorio, prepara un entorno aislado con Python 3.11 o posterior y Tkinter. Basta con hacerlo la primera vez:
 
@@ -40,7 +43,10 @@ La bolita solo muestra presencia local: **verde** si Windows detecta el proceso,
 extensión de un IDE, Hermes en WSL u otros procesos sin nombre identificable
 pueden no detectarse. La actividad y el color de la cuota son independientes.
 
-Pulsa o arrastra desde la cabecera para plegar o mover el panel. El tirador
+Pulsa o arrastra desde la cabecera para plegar o mover el panel. En Windows
+puedes arrastrarlo a otro monitor; al soltarlo se encaja en el área útil de esa
+pantalla. Si desconectas un monitor y el widget deja de verse, vuélvelo a abrir
+para que ajuste la posición guardada. El tirador
 inferior derecho ajusta el ancho y la altura máxima de la lista; usa la rueda,
 Av Pág o Re Pág si hay desplazamiento. **Fijado/Fijar** cambia «Siempre visible».
 Clic derecho cierra el widget. Tab y Enter permiten recorrer y activar botones,

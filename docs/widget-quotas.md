@@ -1,11 +1,11 @@
 # Cuotas opcionales del widget
 
-La vista previa de Windows muestra las cuatro plataformas. Abrir la aplicación
+La vista previa muestra las cuatro plataformas. En [macOS](widget-macos.md) las CLI se instalan para Terminal. Abrir la aplicación
 de escritorio no equivale a disponer de una CLI autenticada para consultar la cuota.
 
 - **Gemini / Antigravity**: usa [Antigravity CLI 1.5.22 o posterior](https://antigravity.google/docs/cli/commands/usage/)
   con la misma cuenta Google. El widget busca `%LOCALAPPDATA%/agy/bin/agy.exe`
-  y después el ejecutable en PATH. Si se instaló en otro lugar, configura
+  y después el ejecutable en PATH. En macOS comprueba que Terminal encuentra `agy` (normalmente en `~/.local/bin`). Si se instaló en otro lugar, configura
   `platforms.antigravity.antigravity_cli_path` con su ruta absoluta. Verifica
   con `agy usage --json` en la CLI. Solo se leen las ventanas Gemini de 5 h
   y semanal. La instalación del IDE no incorpora necesariamente la CLI. Si una
@@ -15,8 +15,11 @@ de escritorio no equivale a disponer de una CLI autenticada para consultar la cu
   sin dibujar una barra vigente ni anunciar un reinicio.
 - **Hermes**: este widget lee actividad, modelo y proveedor, no un saldo único.
   La cuota depende del proveedor de la sesión. Consulta `/usage` dentro de
-  Hermes si ofrece límites de cuenta o créditos de Nous. El conector no lee
-  credenciales ni convierte tokens de una conversación en cuota mensual.
+  Hermes si ofrece límites de cuenta o créditos de Nous. La
+  [CLI JSON pública](https://hermesagent.com/docs/reference/cli-commands#hermes-usage)
+  no admite Nous; el soporte de solo lectura está [pendiente en Hermes](https://github.com/NousResearch/hermes-agent/issues/134613).
+  El widget no se conecta a un gateway con permisos amplios solo para esta cifra
+  y no lee credenciales ni convierte tokens de una conversación en cuota mensual.
 - **GitHub Copilot**: la bolita reconoce la app de escritorio y la CLI.
   Para leer el saldo mensual de Chat instala el extra opcional
   (`python -m pip install -e ".[copilot]"` desde `service`)

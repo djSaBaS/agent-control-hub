@@ -4,7 +4,7 @@
 
 ### Agent Control Service
 
-Proceso local que se ejecuta en Windows. Su responsabilidad es consultar plataformas, normalizar resultados, calcular agregados, aplicar reglas de seguridad y transmitir instantáneas al dispositivo.
+Proceso local Python. Windows es la plataforma de referencia; la [vista previa en macOS](widget-macos.md) se inicia en Terminal y está pendiente de validación nativa. Su responsabilidad es consultar plataformas, normalizar resultados, calcular agregados, aplicar reglas de seguridad y transmitir instantáneas al dispositivo.
 
 ### Adaptadores
 

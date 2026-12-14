@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -19,10 +20,16 @@ class Preferences:
     topmost: bool = True
 
 
+def application_data() -> Path:
+    """Carpeta privada de preferencias para la plataforma actual."""
+
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "AgentControlHub"
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AgentControlHub"
+
+
 def preferences_path() -> Path:
-    return (
-        Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AgentControlHub" / "widget-ui.json"
-    )
+    return application_data() / "widget-ui.json"
 
 
 def _int(value: object, low: int, high: int, fallback: int | None) -> int | None:

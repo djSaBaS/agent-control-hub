@@ -1,5 +1,9 @@
 # Vista en PC con datos reales de Codex y Hermes
 
+Esta guía corresponde al visor local web en Windows. Para el panel sin servidor
+web, consulta el [widget de Windows](widget.md#windows) o la
+[guía de macOS](widget-macos.md).
+
 ## Flujo comprobado
 
 ```text

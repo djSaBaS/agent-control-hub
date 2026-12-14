@@ -112,7 +112,7 @@ Cada implementación de hardware traduce botones o gestos a esos eventos.
 
 Core2 utiliza un puerto serie creado por el conversor USB integrado.
 
-CoreS3 utiliza USB CDC nativo. El protocolo NDJSON no cambia; solo cambia la configuración de compilación y detección del puerto en Windows.
+CoreS3 utiliza USB CDC nativo. El protocolo NDJSON no cambia; solo cambia la configuración de compilación y detección del puerto. La [conexión serie en macOS](widget-macos.md#opcional-conectar-un-m5stack) está documentada como prueba pendiente, no como compatibilidad validada.
 
 ### Energía y batería
 
