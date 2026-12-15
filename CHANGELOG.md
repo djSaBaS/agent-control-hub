@@ -2,16 +2,35 @@
 
 ## Unreleased
 
-Vista previa del servicio: **0.2.0.dev1**. Sin publicación estable.
+Vista previa del servicio: **0.2.0.dev6**. Sin publicación estable.
+
+- Widget: al arrancar se muestra «Iniciando». Actividad usa un extracto del
+  avance de Codex en lenguaje natural; los comandos y recibos técnicos no
+  desplazan el resumen. El detalle técnico continúa en «Último log».
+
+- Widget: las filas de detalle ajustan su altura al texto y al ancho disponible,
+  sin cortar las líneas del resultado, la actividad ni el pendiente.
+
+- Widget: al contraer todos los detalles, el scroll vuelve arriba al instante.
+  La barra lateral no cambia el ancho de las tarjetas al aparecer o desaparecer.
+- Widget: la tarjeta separa cuota y contexto de la tarea. Resultado y log tienen
+  lectores independientes. La respuesta final de Codex queda en una captura
+  temporal privada del lanzador, nunca en el snapshot web ni en USB.
+- Widget: muestra la versión en Ajustes y carga el código del ZIP desde el que
+  se abre, aunque el entorno Python tenga registrada otra copia.
 
 - Widget: porcentajes alineados, reinicio de cuota en su propia línea y detalles
   que se actualizan sin reconstruir las filas. El icono solo pulsa por avisos nuevos.
 
-- Widget: Cursor opcional con detección Windows y enlace oficial; Runway opcional con saldo
-  de la API por consulta HTTPS de solo lectura y aviso al agotarse. No hay saldos manuales.
+- Widget: el aviso de compactación solo se genera para Hermes (contexto ≥ 80 %,
+  sin cuota vigente). Los avisos de cuota agotada siguen siendo independientes.
+- Widget: Claude Code y Qwen Code permanecen visibles aunque su línea de estado
+  todavía no haya publicado métricas. La demo no usa métricas ni preferencias reales.
+- Widget: Cursor detecta el proceso local en Windows sin claves API. Se retira
+  Runway: no se dispone de una fuente local de créditos verificable.
 
-- Widget: alertas independientes de cuota agotada y contexto al 80 %, icono con dos pulsos
-  opcionales, tarjetas compactas al cerrar la aplicación y selección local de agentes.
+- Widget: icono con dos pulsos opcionales, tarjetas compactas al cerrar
+  la aplicación y selección local de agentes.
 - Widget: exportación voluntaria desde la línea de estado oficial de Claude Code y Qwen Code,
   e importación local de `Current context` de Hermes; sin leer credenciales ni elevar consumo a cuota.
 

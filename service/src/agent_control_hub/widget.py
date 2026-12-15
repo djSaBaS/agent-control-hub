@@ -9,29 +9,26 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from time import monotonic
 from tkinter import font, ttk
 from typing import Any, Literal
 
+from agent_control_hub import __version__
 from agent_control_hub import widget_style as s
 from agent_control_hub.models import DeviceSnapshot, PlatformSnapshot
+from agent_control_hub.widget_capture import WidgetCapture
 from agent_control_hub.widget_desktop import WorkArea, absolute_geometry, work_area
 from agent_control_hub.widget_preferences import (
+    OPTIONAL_PROVIDERS,
+    Preferences,
     application_data,
     load_preferences,
     preferences_path,
     save_preferences,
 )
 from agent_control_hub.widget_presence import EXECUTABLES, read_windows_processes
-from agent_control_hub.widget_provider_balances import (
-    PROVIDER_NAMES,
-    RUNWAY_KEY_ENV,
-    RUNWAY_POLL_SECONDS,
-    RUNWAY_STALE_SECONDS,
-    RunwayBalance,
-    fetch_runway_balance,
-)
 from agent_control_hub.widget_statusline import NAMES, read_statuslines
 from agent_control_hub.widget_style import Metrics
 from agent_control_hub.widget_view import Dashboard, make_dashboard
@@ -45,7 +42,7 @@ def default_snapshot_path() -> Path:
     return application_data() / "viewer" / "snapshot.json"
 
 
-def load_snapshot(path: Path) -> DeviceSnapshot | None:
+def load_capture(path: Path) -> WidgetCapture | None:
     """Limita el archivo y valida su esquema; conserva el anterior si es inválido."""
 
     try:
@@ -53,9 +50,18 @@ def load_snapshot(path: Path) -> DeviceSnapshot | None:
             raw = handle.read(MAX_FILE_BYTES + 1)
         if len(raw) > MAX_FILE_BYTES:
             return None
-        return DeviceSnapshot.model_validate_json(raw)
+        try:
+            return WidgetCapture.model_validate_json(raw)
+        except ValueError:
+            # Existing external snapshots are still supported, without private detail.
+            return WidgetCapture(snapshot=DeviceSnapshot.model_validate_json(raw))
     except (OSError, ValueError):
         return None
+
+
+def load_snapshot(path: Path) -> DeviceSnapshot | None:
+    capture = load_capture(path)
+    return capture.snapshot if capture else None
 
 
 class Widget:
@@ -67,28 +73,23 @@ class Widget:
         path: Path,
         preference_file: Path | None = None,
         *,
-        allow_online: bool = True,
+        demo: bool = False,
     ) -> None:
         self.root, self.path = root, path
         families = {family.casefold() for family in font.families(root)}
         if "segoe ui" not in families:
             s.FONT = str(font.nametofont("TkDefaultFont", root=root).actual("family"))
         self.preference_file = preference_file or preferences_path()
-        self.preferences = load_preferences(self.preference_file)
+        self.preferences = Preferences() if demo else load_preferences(self.preference_file)
         self.metrics = Metrics(min(2.5, max(0.75, root.winfo_fpixels("1i") / 96)))
         self.snapshot: DeviceSnapshot | None = None
         self.worker_error: str | None = None
         self.processes: frozenset[str] | None = None
         self.pool = ThreadPoolExecutor(max_workers=2)
-        # Only the widget receives this credential; it is never in the snapshots.
-        self._runway_secret = os.environ.pop(RUNWAY_KEY_ENV, "") if allow_online else ""
-        self._online = allow_online
-        self._runway_result: Future[RunwayBalance] | None = None
-        self._runway = RunwayBalance()
-        self._runway_next = 0.0
-        self._runway_checked = 0.0
+        self._demo = demo
         self._presence_result: Future[frozenset[str] | None] | None = None
-        self._snapshot_result: Future[DeviceSnapshot | None] | None = None
+        self._snapshot_result: Future[WidgetCapture | None] | None = None
+        self._capture: WidgetCapture | None = None
         self._metrics_result: Future[tuple[PlatformSnapshot, ...]] | None = None
         self._metrics: tuple[PlatformSnapshot, ...] = ()
         self._next_presence = 0.0
@@ -100,6 +101,7 @@ class Widget:
         self.list_visible = True
         self._layout_pending = False
         self._inner_width = 0
+        self._card_order: tuple[str, ...] = ()
         self._scroll_region: tuple[int, int, int, int] | None = None
         self._placement: tuple[int, int, int, int] | None = None
         self.drag_origin = (0, 0)
@@ -154,7 +156,9 @@ class Widget:
         self.fold.pack(side="right")
         self.pin = button(head, "Fijado", self.toggle_pin, "Activar o quitar Siempre visible")
         self.pin.pack(side="right", padx=(0, m.px(4)))
-        settings = button(head, "⚙", self.open_settings, "Configurar aplicaciones y avisos")
+        settings = button(
+            head, "Ajustes", self.open_settings, "Configurar aplicaciones y avisos", size=8
+        )
         settings.pack(side="right", padx=(0, m.px(4)))
         self.count = label(head, bg=s.BG, fg=s.MUTED, size=8)
         self.count.pack(side="left")
@@ -168,7 +172,13 @@ class Widget:
         m = self.metrics
         self.body = tk.Frame(self.root, bg=s.BG, padx=m.px(9))
         self.notice = label(self.body, bg=s.BG, fg=s.YELLOW, bold=True)
-        self.viewport = tk.Canvas(self.body, bg=s.BG, bd=0, highlightthickness=0, height=1, width=1)
+        self.canvas_box = tk.Frame(self.body, bg=s.BG)
+        self.canvas_box.grid_columnconfigure(0, weight=1)
+        self.canvas_box.grid_columnconfigure(1, minsize=m.px(16))
+        self.viewport = tk.Canvas(
+            self.canvas_box, bg=s.BG, bd=0, highlightthickness=0, height=1, width=1
+        )
+        self.viewport.grid(row=0, column=0, sticky="ew")
         ttk_style = ttk.Style(self.root)
         ttk_style.theme_use("clam")
         ttk_style.configure(
@@ -182,7 +192,7 @@ class Widget:
             arrowsize=m.px(8),
         )
         self.scroll = ttk.Scrollbar(
-            self.body,
+            self.canvas_box,
             orient="vertical",
             command=self.viewport.yview,
             style="Widget.Vertical.TScrollbar",
@@ -220,41 +230,31 @@ class Widget:
         """Las lecturas se ejecutan fuera del hilo de Tk, con una en vuelo por fuente."""
 
         if self._snapshot_result is not None and self._snapshot_result.done():
-            self.snapshot = self._snapshot_result.result() or self.snapshot
+            capture = self._snapshot_result.result()
+            if capture:
+                self._capture = capture
+                self.snapshot = capture.snapshot
             self._snapshot_result = None
         if self._snapshot_result is None and self.worker_error is None:
-            self._snapshot_result = self.pool.submit(load_snapshot, self.path)
+            self._snapshot_result = self.pool.submit(load_capture, self.path)
         if self._presence_result is not None and self._presence_result.done():
             self.processes = self._presence_result.result()
             self._presence_result = None
-        if os.name == "nt" and self._presence_result is None and monotonic() >= self._next_presence:
+        if (
+            not self._demo
+            and os.name == "nt"
+            and self._presence_result is None
+            and monotonic() >= self._next_presence
+        ):
             self._presence_result = self.pool.submit(read_windows_processes)
             self._next_presence = monotonic() + 10
         if self._metrics_result is not None and self._metrics_result.done():
             self._metrics = self._metrics_result.result()
             self._metrics_result = None
-        if self._metrics_result is None:
+        if self._metrics_result is None and not self._demo:
             self._metrics_result = self.pool.submit(read_statuslines, datetime.now(UTC))
-        self._refresh_runway()
         self.draw()
         self.root.after(REFRESH_MS, self.refresh)
-
-    def _refresh_runway(self) -> None:
-        now = monotonic()
-        enabled = self._online and "runway" in self.preferences.optional_providers
-        if self._runway_result is not None and self._runway_result.done():
-            result, self._runway_result = self._runway_result.result(), None
-            if enabled:
-                self._runway, self._runway_checked = result, now
-        if not enabled:
-            self._runway = RunwayBalance(status="Consulta desactivada")
-        elif not self._runway_secret:
-            self._runway = RunwayBalance(status="Falta la clave API en el entorno local")
-        elif self._runway_result is None and now >= self._runway_next:
-            self._runway_result = self.pool.submit(fetch_runway_balance, self._runway_secret)
-            self._runway_next = now + RUNWAY_POLL_SECONDS
-        if self._runway.credits is not None and now - self._runway_checked > RUNWAY_STALE_SECONDS:
-            self._runway = RunwayBalance(status="Saldo API sin actualizar")
 
     def draw(self) -> None:
         """Reconcilia por plataforma; no destruye las tarjetas si cambia una cuota."""
@@ -276,7 +276,7 @@ class Widget:
                     generated_at=datetime.now(UTC),
                     platforms=list(platforms.values()),
                 )
-        extras = self.preferences.optional_providers if self._online else ()
+        extras = () if self._demo else self.preferences.optional_providers
         if extras and snapshot is None:
             snapshot = DeviceSnapshot(generated_at=datetime.now(UTC))
         model = make_dashboard(
@@ -287,7 +287,8 @@ class Widget:
             self.preferences.hidden_agents,
             frozenset(row.platform_id for row in self._metrics),
             extras,
-            self._runway,
+            show_statusline_cards=not self._demo,
+            codex_detail=self._capture.codex if self._capture else None,
         )
         if self.model is not None and self.model.all_closed != model.all_closed:
             self.list_override = None
@@ -330,14 +331,14 @@ class Widget:
         if model.warning:
             self.notice.configure(text=model.warning)
             if not self.notice.winfo_manager():
-                if self.viewport.winfo_manager():
-                    self.notice.pack(fill="x", pady=(1, m.px(6)), before=self.viewport)
+                if self.canvas_box.winfo_manager():
+                    self.notice.pack(fill="x", pady=(1, m.px(6)), before=self.canvas_box)
                 else:
                     self.notice.pack(fill="x", pady=(1, m.px(6)))
         elif self.notice.winfo_manager():
             self.notice.pack_forget()
-        if not self.viewport.winfo_manager():
-            self.viewport.pack(side="left", fill="x", expand=True)
+        if not self.canvas_box.winfo_manager():
+            self.canvas_box.pack(fill="x")
         keys = [card.key for card in model.cards]
         for key in list(self.cards):
             if key not in keys:
@@ -350,6 +351,10 @@ class Widget:
                 card.pack(fill="x", pady=(0, m.px(6)))
                 self.cards[item.key] = card
             card.apply(item, item.key in expanded, show_status=not model.all_closed)
+        if tuple(keys) != self._card_order:
+            self._card_order = tuple(keys)
+            for current, following in pairwise(keys):
+                self.cards[following].pack_configure(after=self.cards[current])
         self.global_details.configure(
             text="Contraer detalles" if keys and set(keys) <= expanded else "Ver detalles",
             state="normal" if keys else "disabled",
@@ -390,7 +395,7 @@ class Widget:
         panel.attributes("-topmost", self.preferences.topmost)
         group = ttk.Frame(panel, padding=14)
         group.pack(fill="both", expand=True)
-        choices = dict.fromkeys(key for key in EXECUTABLES if key not in PROVIDER_NAMES)
+        choices = dict.fromkeys(key for key in EXECUTABLES if key not in OPTIONAL_PROVIDERS)
         names = {
             "codex": "OpenAI Codex",
             "hermes": "Hermes Agent",
@@ -401,6 +406,7 @@ class Widget:
         if self.snapshot:
             names.update({item.platform_id: item.display_name for item in self.snapshot.platforms})
             choices.update(dict.fromkeys(names))
+        ttk.Label(group, text=f"Widget {__version__}").pack(anchor="w", pady=(0, 7))
         ttk.Label(group, text="Aplicaciones visibles").pack(anchor="w", pady=(0, 5))
         values = {}
         for key in choices:
@@ -409,11 +415,11 @@ class Widget:
             ttk.Checkbutton(group, text=names.get(key, key), variable=option).pack(anchor="w")
         ttk.Label(group, text="Proveedores opcionales").pack(anchor="w", pady=(8, 4))
         optional = {}
-        for key, name in PROVIDER_NAMES.items():
+        for key, name in OPTIONAL_PROVIDERS.items():
             option = tk.BooleanVar(panel, value=key in self.preferences.optional_providers)
             optional[key] = option
             control = ttk.Checkbutton(group, text=name, variable=option)
-            if not self._online:
+            if self._demo:
                 control.state(["disabled"])
             control.pack(anchor="w")
 
@@ -430,7 +436,6 @@ class Widget:
             self.preferences.optional_providers = tuple(
                 key for key, option in optional.items() if option.get()
             )
-            self._refresh_runway()
             self._save()
             self.draw()
             if self.model and not motion.get() and self._pulse_job is not None:
@@ -470,14 +475,18 @@ class Widget:
         if self.list_visible:
             if int(self.viewport.cget("height")) != view_height:
                 self.viewport.configure(height=view_height)
-            region = (0, 0, width, rows)
+            region = (0, 0, self._inner_width, rows)
             if self._scroll_region != region:
+                # The old offset can be below the new content after rows shrink.
+                previous_rows = self._scroll_region[3] if self._scroll_region else 0
+                top = self.viewport.yview()[0] * previous_rows
                 self._scroll_region = region
                 self.viewport.configure(scrollregion=region)
+                self.viewport.yview_moveto(min(top, max(0, rows - view_height)) / rows)
             if rows > limit and not self.scroll.winfo_manager():
-                self.scroll.pack(side="right", fill="y", before=self.viewport)
+                self.scroll.grid(row=0, column=1, sticky="ns")
             elif rows <= limit and self.scroll.winfo_manager():
-                self.scroll.pack_forget()
+                self.scroll.grid_remove()
                 self.viewport.yview_moveto(0)
         height = self.header.winfo_reqheight()
         if self.list_visible:
@@ -513,6 +522,8 @@ class Widget:
     def toggle_all(self) -> None:
         keys, expanded = set(self.cards), self._active_details()
         if keys <= expanded:
+            # Return to the top immediately, not at the next snapshot refresh.
+            self.viewport.yview_moveto(0)
             expanded.difference_update(keys)
         else:
             expanded.update(keys)
@@ -564,7 +575,8 @@ class Widget:
         self._queue_layout()
 
     def _save(self) -> None:
-        save_preferences(self.preference_file, self.preferences)
+        if not self._demo:
+            save_preferences(self.preference_file, self.preferences)
 
 
 def run() -> None:

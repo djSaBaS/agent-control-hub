@@ -4,7 +4,7 @@ Controlador físico y servicio local para supervisar agentes de inteligencia art
 
 ## Instalar el widget
 
-La vista previa de esta rama usa el servicio **0.2.0.dev1**. Es una versión de
+La vista previa de esta rama usa el servicio **0.2.0.dev6**. Es una versión de
 desarrollo, no una release estable. Consulta los [cambios pendientes de publicar](CHANGELOG.md#unreleased).
 
 | Sistema | Guía y arranque | Estado |
@@ -169,5 +169,5 @@ CoreS3 SE es el candidato preferente para una pequeña serie comercial, acompañ
 
 Apache License 2.0. Consulta [LICENSE](LICENSE).
 
-Para ampliar el widget, consulta [las cuotas opcionales de Gemini y Copilot](docs/widget-quotas.md) y [los avisos y métricas de Claude Code, Qwen Code y Hermes](docs/widget-metrics.md), incluida la detección opcional de Cursor y el saldo API de Runway. El extra de Copilot utiliza Microsoft Copilot SDK 2.x para CLI con protocolo 4. Si la consulta de Gemini falla, el widget distingue el último dato del actual; para los límites del proveedor de Hermes remite a `/usage`.
+Para ampliar el widget, consulta [las cuotas opcionales de Gemini y Copilot](docs/widget-quotas.md) y [los avisos y métricas de Claude Code, Qwen Code y Hermes](docs/widget-metrics.md), incluida la detección local de Cursor, sin claves API ni acceso al navegador. La guía explica cómo se separan el resultado y el log y cómo confirmar la versión activa. El extra de Copilot utiliza Microsoft Copilot SDK 2.x para CLI con protocolo 4. Si la consulta de Gemini falla, el widget distingue el último dato del actual; para los límites del proveedor de Hermes remite a `/usage`.
 El color de la cuota distingue agotada, disponible y sin datos vigentes. Una bolita separada indica si se detecta la aplicación en Windows. En el resumen, los porcentajes se leen en la misma columna y el reinicio confirmado aparece en su propia línea. El refresco normal no anima el icono ni vuelve a montar los detalles abiertos.

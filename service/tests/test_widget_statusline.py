@@ -1,13 +1,16 @@
 """Regression cases for opt-in provider metrics and distinct UI alerts."""
 
 import json
+import os
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from agent_control_hub import widget_statusline
-from agent_control_hub.models import DeviceSnapshot
+from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot, UsageBreakdown
 from agent_control_hub.widget_view import make_dashboard
 
 NOW = datetime(2026, 12, 14, 23, tzinfo=UTC)
@@ -32,8 +35,8 @@ def test_claude_redacts_payload_and_expires_limits(
     (platform,) = widget_statusline.read_statuslines(NOW)
     dash = make_dashboard(DeviceSnapshot(generated_at=NOW, platforms=[platform]), NOW)
     assert dash.alert is not None and dash.alert.severity == 2
-    assert "Cuota agotada" in dash.alert.warning and "/compact" in dash.alert.warning
-    assert ("Diagnóstico", "Coste equivalente de la sesión: 0.0200 USD (no es un cargo)") in (
+    assert "Cuota agotada" in dash.alert.warning and "/compact" not in dash.alert.warning
+    assert ("Uso de sesión", "Coste equivalente de la sesión: 0.0200 USD (no es un cargo)") in (
         dash.alert.details
     )
     hidden = make_dashboard(
@@ -82,3 +85,69 @@ def test_qwen_context_and_invalid_payloads() -> None:
     assert widget_statusline.parse("claude", b"x" * (widget_statusline.MAX_INPUT + 1), NOW) is None
     assert widget_statusline.parse("claude", b"{a", NOW) is None
     assert widget_statusline.parse("qwen-web", b"{}", NOW) is None
+
+
+@pytest.mark.parametrize("provider", ["codex", "antigravity", "copilot", "claude", "qwen-code"])
+def test_context_details_never_trigger_hermes_advice_on_other_apps(provider: str) -> None:
+    platform = PlatformSnapshot(
+        platform_id=provider,
+        display_name=provider,
+        status=AgentState.WORKING,
+        usage=UsageBreakdown(
+            context_used_percent_estimated=99,
+            context_estimation_method="reported",
+        ),
+    )
+    view = make_dashboard(DeviceSnapshot(generated_at=NOW, platforms=[platform]), NOW)
+    assert view.cards[0].warning == "" and view.alert is None
+    assert view.cards[0].context is not None and view.cards[0].context.percent == 99
+
+
+@pytest.mark.parametrize("remaining", [0, 50])
+def test_hermes_quota_takes_precedence_over_context_advice(remaining: int) -> None:
+    row = widget_statusline.parse("hermes", b"Current context: 90 / 100 (90%)", NOW)
+    assert row is not None
+    row.weekly_remaining_pct = remaining
+    view = make_dashboard(DeviceSnapshot(generated_at=NOW, platforms=[row]), NOW)
+    assert "/compress" not in view.cards[0].warning
+    assert bool(view.alert) == (remaining == 0)
+
+
+def test_statusline_selection_stays_visible_without_claiming_activity_or_quota() -> None:
+    snap = DeviceSnapshot(generated_at=NOW)
+    cards = make_dashboard(snap, NOW, show_statusline_cards=True).cards
+    assert [card.key for card in cards] == ["claude", "qwen-code"]
+    assert all(card.status == "Sin lectura local" and not card.quotas for card in cards)
+    view = make_dashboard(snap, NOW, hidden_agents=("qwen-code",), show_statusline_cards=True)
+    (card,) = view.cards
+    assert card.key == "claude"
+
+
+@pytest.mark.parametrize("provider", ["claude", "qwen-code"])
+def test_statusline_cli_to_widget_with_local_input(
+    provider: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cache = tmp_path / "AgentControlHub"
+    if sys.platform == "darwin":
+        cache = tmp_path / "Library" / "Application Support" / "AgentControlHub"
+    monkeypatch.setattr(widget_statusline, "application_data", lambda: cache)
+    result = subprocess.run(
+        [sys.executable, "-m", "agent_control_hub.widget_statusline", provider],
+        input=b'{"context_window":{"used_percentage":36},"token":"discard-me"}',
+        env={
+            "LOCALAPPDATA": str(tmp_path),
+            "HOME": str(tmp_path),
+            "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+        },
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    assert result.stdout.strip() == b"Agent Control Hub"
+    assert "discard-me" not in (cache / "widget-metrics" / f"{provider}.json").read_text()
+    now = datetime.now(UTC)
+    rows = widget_statusline.read_statuslines(now)
+    snap = DeviceSnapshot(generated_at=now, platforms=list(rows))
+    view = make_dashboard(snap, now, show_statusline_cards=True)
+    card = next(c for c in view.cards if c.key == provider)
+    assert card.context is not None and card.context.percent == 36
