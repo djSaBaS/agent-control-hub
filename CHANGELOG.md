@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Vista previa del servicio: **0.2.0.dev1**. Sin publicación estable.
+
 - Widget: porcentajes alineados, reinicio de cuota en su propia línea y detalles
   que se actualizan sin reconstruir las filas. El icono solo pulsa por avisos nuevos.
 

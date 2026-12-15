@@ -9,6 +9,14 @@
 5. No incluyas claves, tokens, cookies ni credenciales.
 6. Ejecuta las validaciones antes de proponer el cambio.
 
+## Versión y documentación
+
+Antes de cada commit con cambios funcionales, actualiza la versión del componente,
+el changelog y la documentación afectada. Si cambia el servicio, conserva el mismo
+valor en `service/pyproject.toml` y `service/src/agent_control_hub/__init__.py`, y
+revisa la versión de la vista previa en el README. En ramas de prueba usa
+`X.Y.Z.devN`; no publiques una release estable por cada commit.
+
 ## Validaciones del servicio
 
 ```powershell

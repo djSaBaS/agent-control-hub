@@ -4,6 +4,9 @@ Controlador físico y servicio local para supervisar agentes de inteligencia art
 
 ## Instalar el widget
 
+La vista previa de esta rama usa el servicio **0.2.0.dev1**. Es una versión de
+desarrollo, no una release estable. Consulta los [cambios pendientes de publicar](CHANGELOG.md#unreleased).
+
 | Sistema | Guía y arranque | Estado |
 | --- | --- | --- |
 | **Windows** | [Instalación](docs/widget.md#windows) · [Lanzador sin consola](scripts/run-widget.pyw) | Vista previa disponible; el arrastre usa ahora el escritorio de varios monitores. |
