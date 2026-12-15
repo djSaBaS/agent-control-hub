@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Vista previa del servicio: **0.2.0.dev2**. Sin publicación estable.
+Vista previa del servicio: **0.2.0.dev3**. Sin publicación estable.
 
 - Widget: porcentajes alineados, reinicio de cuota en su propia línea y detalles
   que se actualizan sin reconstruir las filas. El icono solo pulsa por avisos nuevos.
@@ -11,8 +11,8 @@ Vista previa del servicio: **0.2.0.dev2**. Sin publicación estable.
   sin cuota vigente). Los avisos de cuota agotada siguen siendo independientes.
 - Widget: Claude Code y Qwen Code permanecen visibles aunque su línea de estado
   todavía no haya publicado métricas. La demo no usa métricas ni preferencias reales.
-- Widget: Cursor detecta el proceso local en Windows. Cursor y Runway no abren
-  paneles externos ni piden claves API; sin fuente local no muestran un saldo.
+- Widget: Cursor detecta el proceso local en Windows sin claves API. Se retira
+  Runway: no se dispone de una fuente local de créditos verificable.
 
 - Widget: icono con dos pulsos opcionales, tarjetas compactas al cerrar
   la aplicación y selección local de agentes.

@@ -355,22 +355,6 @@ def make_dashboard(
                 "",
             )
         )
-    if "runway" in optional_providers:
-        cards.append(
-            CardView(
-                "runway",
-                OPTIONAL_PROVIDERS["runway"],
-                None,
-                "Sin fuente local",
-                style.MUTED,
-                (),
-                "Créditos locales no disponibles",
-                "",
-                (("Fuente", "No hay una lectura local verificada para Runway"),),
-                "",
-                track_presence=False,
-            )
-        )
     desktop = [card for card in cards if card.track_presence]
     known = sum(c.present is not None for c in desktop)
     opened = sum(c.present is True for c in desktop)

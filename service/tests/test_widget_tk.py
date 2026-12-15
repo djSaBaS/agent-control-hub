@@ -164,15 +164,14 @@ def test_selected_apps_are_visible_without_a_statusline_and_demo_is_isolated(
         widget.snapshot = snapshot
         widget.draw()
         root.update_idletasks()
-        assert set(widget.cards) == {"claude", "qwen-code", "cursor", "runway"}
+        assert set(widget.cards) == {"claude", "qwen-code", "cursor"}
         for key in ("claude", "qwen-code"):
             assert widget.cards[key].state.cget("text") == "Sin lectura local"
-        for key in ("cursor", "runway"):
-            widget.toggle_card(key)
-            buttons = widget.cards[key].details.winfo_children()
-            assert not any(
-                isinstance(b, tk.Button) and b.cget("text") == "Abrir panel" for b in buttons
-            )
+        widget.toggle_card("cursor")
+        buttons = widget.cards["cursor"].details.winfo_children()
+        assert not any(
+            isinstance(b, tk.Button) and b.cget("text") == "Abrir panel" for b in buttons
+        )
     finally:
         root.destroy()
 

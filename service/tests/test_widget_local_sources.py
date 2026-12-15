@@ -14,7 +14,7 @@ def test_optional_local_cards_remain_opt_in_and_never_report_fake_balances(tmp_p
     path = tmp_path / "widget-ui.json"
     assert not load_preferences(path).optional_providers
     save_preferences(path, Preferences(optional_providers=("cursor", "runway", "other")))
-    assert load_preferences(path).optional_providers == ("cursor", "runway")
+    assert load_preferences(path).optional_providers == ("cursor",)
     snapshot = DeviceSnapshot(generated_at=NOW)
     assert make_dashboard(snapshot, NOW).cards == ()
     view = make_dashboard(
@@ -23,9 +23,8 @@ def test_optional_local_cards_remain_opt_in_and_never_report_fake_balances(tmp_p
         frozenset({"cursor.exe"}),
         optional_providers=load_preferences(path).optional_providers,
     )
-    cursor, runway = view.cards
+    (cursor,) = view.cards
     assert cursor.present and cursor.quota_message == "Cuota local no disponible"
-    assert runway.present is None and runway.quota_message == "Créditos locales no disponibles"
-    assert not cursor.quotas and not runway.quotas and not runway.track_presence
+    assert not cursor.quotas
     assert view.title == "1 de 1 abiertas"
     assert view.alert is None

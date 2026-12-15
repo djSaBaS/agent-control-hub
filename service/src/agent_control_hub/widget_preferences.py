@@ -10,8 +10,8 @@ from tempfile import NamedTemporaryFile
 
 from agent_control_hub import widget_style as style
 
-# Preserve opt-in choices from previous versions, without using account credentials.
-OPTIONAL_PROVIDERS = {"cursor": "Cursor", "runway": "Runway"}
+# Load only supported options; retire obsolete entries from older settings.
+OPTIONAL_PROVIDERS = {"cursor": "Cursor"}
 
 
 @dataclass

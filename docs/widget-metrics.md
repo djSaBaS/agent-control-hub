@@ -88,15 +88,11 @@ no está (por ejemplo justo después de compactar), se elimina la lectura previa
 Haz la importación solo con la salida que elegiste copiar. El widget no instala
 complementos, no consulta saldos por endpoints privados ni usa cookies.
 
-## Cursor y Runway
+## Cursor
 
-En **⚙ → Proveedores opcionales**, activa solo los que utilices.
-
-- **Cursor** detecta `cursor.exe` en Windows. No hay una fuente de cuota
-  personal local verificada; en macOS tampoco se comprueba presencia.
-- **Runway** no tiene una fuente de créditos locales verificada. La tarjeta
-  informa de ello y no muestra un saldo. Si configuraste
-  `RUNWAYML_API_SECRET` solo para el widget, ya no hace falta mantenerla.
+En **⚙ → Proveedores opcionales**, activa Cursor si lo utilizas.
+El widget detecta `cursor.exe` en Windows, pero no puede leer la cuota personal
+desde una fuente local verificada. En macOS la presencia queda sin comprobar.
 
 No se abren paneles web ni se leen cookies, perfiles de navegador,
 credenciales o claves API. El modo demo no lee métricas ni preferencias reales.
