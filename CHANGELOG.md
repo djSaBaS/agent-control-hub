@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Widget: porcentajes alineados, reinicio de cuota en su propia línea y detalles
+  que se actualizan sin reconstruir las filas. El icono solo pulsa por avisos nuevos.
+
 - Widget: Cursor opcional con detección Windows y enlace oficial; Runway opcional con saldo
   de la API por consulta HTTPS de solo lectura y aviso al agotarse. No hay saldos manuales.
 

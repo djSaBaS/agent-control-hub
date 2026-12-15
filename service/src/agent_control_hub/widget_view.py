@@ -91,9 +91,9 @@ class Quota:
     percent: float
 
     @property
-    def text(self) -> str:
+    def amount(self) -> str:
         value = "<1" if 0 < self.percent < 1 else str(round(self.percent))
-        return f"{self.label} {value}%"
+        return f"{value} %"
 
     @property
     def color(self) -> str:
@@ -152,9 +152,12 @@ def _quotas(platform: PlatformSnapshot) -> tuple[Quota, ...]:
     else:
         rolling = limits.primary.remaining_percent if limits.primary else None
         weekly = limits.secondary.remaining_percent if limits.secondary else None
+    # Name the window from explicit metadata, not from assumptions about a provider.
+    duration = limits.primary.window_minutes if limits and limits.primary else None
+    primary = f"{duration // 60} h" if duration and duration % 60 == 0 else "Ventana"
     return tuple(
         Quota(label, value)
-        for label, value in (("Ventana", rolling), ("Semana", weekly))
+        for label, value in ((primary, rolling), ("Semana", weekly))
         if value is not None
     )
 
@@ -172,8 +175,8 @@ def _reset_warning(platform: PlatformSnapshot, now: datetime) -> str:
     else:
         dates = []
     if dates and all(date.tzinfo is not None and date > now for date in dates):
-        return f"Cuota agotada · Reinicio {local_time(max(dates))}"
-    return "Cuota agotada · Reinicio no disponible"
+        return f"Cuota agotada\nReinicio {local_time(max(dates))}"
+    return "Cuota agotada\nReinicio no disponible"
 
 
 def _details(
@@ -279,7 +282,7 @@ def make_dashboard(
             context_text = f"{prefix}: {round(context)}%"
             if context >= 80 and platform.platform_id in CONTEXT_ACTIONS:
                 context_warning = f"{context_text} · {CONTEXT_ACTIONS[platform.platform_id]}"
-        warning_text = " · ".join(
+        warning_text = "\n".join(
             value
             for value in (_reset_warning(platform, now) if exhausted else "", context_warning)
             if value

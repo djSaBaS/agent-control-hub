@@ -153,28 +153,37 @@ class QuotaBar(tk.Frame):
         super().__init__(parent, bg=s.CARD)
         self.metrics = metrics
         self.value: Quota | None = None
-        self.title = label(self, bold=True)
-        self.title.pack(fill="x", pady=(0, metrics.px(3)))
-        height = metrics.px(6)
+        self.title = label(self, fg=s.MUTED, size=8)
+        self.title.grid(row=0, column=0, sticky="w")
+        self.grid_columnconfigure(0, minsize=metrics.px(62))
+        self.grid_columnconfigure(1, weight=1)
+        height = metrics.px(5)
         self.track = tk.Canvas(self, height=height, width=1, bd=0, bg=s.CARD, highlightthickness=0)
-        self.track.pack(fill="x")
+        self.track.grid(row=0, column=1, sticky="ew", padx=metrics.px(8))
+        self.amount = label(self, bold=True)
+        self.amount.configure(anchor="e", width=8)
+        self.amount.grid(row=0, column=2, sticky="e")
+        self.rail = self.track.create_rectangle(0, 0, 1, height, fill=s.TRACK, width=0)
+        self.fill = self.track.create_rectangle(0, 0, 0, height, width=0, state="hidden")
         self.track.bind("<Configure>", lambda _event: self._paint())
 
     def update_value(self, value: Quota) -> None:
         if self.value != value:
             self.value = value
-            self.title.configure(text=value.text, fg=value.color)
+            self.title.configure(text=value.label)
+            self.amount.configure(text=value.amount, fg=value.color)
             self._paint()
 
     def _paint(self) -> None:
         if self.value is None:
             return
-        self.track.delete("bar")
-        w, h = self.track.winfo_width(), self.metrics.px(6)
-        rounded(self.track, 0, 0, w, h, h // 2, s.TRACK, tag="bar")
-        if self.value.percent > 0:
-            fill = max(1, round(w * self.value.percent / 100))
-            rounded(self.track, 0, 0, fill, h, h // 2, self.value.color, tag="bar")
+        w, h = self.track.winfo_width(), self.metrics.px(5)
+        self.track.coords(self.rail, 0, 0, w, h)
+        fill = max(1, round(w * self.value.percent / 100))
+        self.track.coords(self.fill, 0, 0, fill, h)
+        self.track.itemconfigure(
+            self.fill, fill=self.value.color, state="normal" if self.value.percent else "hidden"
+        )
 
 
 def show_result(parent: tk.Misc, value: str, metrics: Metrics) -> None:
@@ -222,6 +231,7 @@ class AgentCard(tk.Canvas):
         self.expanded = False
         self.show_status = True
         self.width = 0
+        self._background_size = (0, 0)
         self.margin = metrics.px(11)
         self.inner = tk.Frame(self, bg=s.CARD)
         self.window = self.create_window(self.margin, self.margin, window=self.inner, anchor="nw")
@@ -229,6 +239,7 @@ class AgentCard(tk.Canvas):
         self.inner.bind("<Configure>", self._size)
 
         head = tk.Frame(self.inner, bg=s.CARD)
+        self.head = head
         head.pack(fill="x")
         diameter = metrics.px(10)
         self.dot = tk.Canvas(
@@ -252,8 +263,14 @@ class AgentCard(tk.Canvas):
         self.bars = [QuotaBar(self.quota_area, metrics) for _ in range(2)]
         self.warning = label(self.inner, fg=s.YELLOW, bold=True)
         self.details = tk.Frame(self.inner, bg=s.CARD)
-        self.details_signature: tuple[tuple[str, str], ...] | None = None
-        self.detail_labels: list[tk.Label] = []
+        tk.Frame(self.details, height=1, bg=s.BORDER).pack(fill="x", pady=(0, self.metrics.px(7)))
+        self.detail_rows = tk.Frame(self.details, bg=s.CARD)
+        self.detail_rows.pack(fill="x")
+        self.detail_fields: list[tuple[tk.Frame, tk.Label, tk.Label]] = []
+        self.result_button = button(
+            self.details, "Ver resultado", self._show_result, "Abrir el último resultado disponible"
+        )
+        self.panel_button: tk.Button | None = None
 
     def _size(self, _event: tk.Event[Any] | None = None) -> None:
         width = self.winfo_width()
@@ -268,56 +285,72 @@ class AgentCard(tk.Canvas):
         height = self.inner.winfo_reqheight() + 2 * self.margin
         if int(self.cget("height")) != height:
             self.configure(height=height)
-        self.delete("card")
-        rounded(
-            self, 1, 1, width - 2, height - 2, self.metrics.px(10), s.CARD, s.BORDER, tag="card"
-        )
-        self.tag_lower("card")
+        # Tk sends configure events for both the canvas and its embedded frame.
+        # Do not repaint the card outline when those events report the same size.
+        if self._background_size != (width, height):
+            self._background_size = (width, height)
+            self.delete("card")
+            rounded(
+                self,
+                1,
+                1,
+                width - 2,
+                height - 2,
+                self.metrics.px(10),
+                s.CARD,
+                s.BORDER,
+                tag="card",
+            )
+            self.tag_lower("card")
 
     def _wrap_details(self) -> None:
-        for field in self.detail_labels:
-            field.configure(wraplength=max(80, self.width - self.metrics.px(143)))
+        for _, _, field in self.detail_fields:
+            field.configure(wraplength=max(80, self.width - self.metrics.px(131)))
 
     def _render_details(self, model: CardView) -> None:
-        if self.details_signature == model.details:
-            return
-        self.details_signature = model.details
-        for child in self.details.winfo_children():
-            child.destroy()
-        self.detail_labels.clear()
-        tk.Frame(self.details, height=1, bg=s.BORDER).pack(fill="x", pady=(0, self.metrics.px(6)))
-        for key, value in model.details:
-            row = tk.Frame(self.details, bg=s.CARD)
-            row.pack(fill="x", pady=(0, self.metrics.px(3)))
-            key_width = self.metrics.px(110)
-            row.grid_columnconfigure(0, minsize=key_width)
-            row.grid_columnconfigure(1, weight=1)
-            key_label = label(row, text=key, fg=s.MUTED, size=8)
-            key_label.configure(wraplength=key_width - self.metrics.px(5))
-            key_label.grid(row=0, column=0, sticky="nw", padx=(0, self.metrics.px(5)))
-            field = label(row, text=value)
-            field.grid(row=0, column=1, sticky="ew")
-            self.detail_labels.append(field)
-        if model.result:
-            button(
-                self.details,
-                "Ver resultado",
-                self._show_result,
-                "Abrir el último resultado disponible",
-            ).pack(anchor="w", pady=(5, 0))
-        if model.key in PROVIDER_PANELS:
-            url = PROVIDER_PANELS[model.key]
+        # Keep visible labels and buttons in place when activity/result text changes.
+        # Retain spare rows when a field disappears so a later reading can reuse them.
+        for index, (key, value) in enumerate(model.details):
+            if index == len(self.detail_fields):
+                row = tk.Frame(self.detail_rows, bg=s.CARD)
+                row.grid_columnconfigure(0, minsize=self.metrics.px(99))
+                row.grid_columnconfigure(1, weight=1)
+                key_label = label(row, fg=s.MUTED, size=8)
+                key_label.configure(wraplength=self.metrics.px(92))
+                key_label.grid(row=0, column=0, sticky="nw", padx=(0, self.metrics.px(6)))
+                field = label(row)
+                field.configure(wraplength=max(80, self.width - self.metrics.px(131)))
+                field.grid(row=0, column=1, sticky="ew")
+                self.detail_fields.append((row, key_label, field))
+            row, key_label, field = self.detail_fields[index]
+            if key_label.cget("text") != key:
+                key_label.configure(text=key)
+            if field.cget("text") != value:
+                field.configure(text=value)
+            if not row.winfo_manager():
+                row.pack(fill="x", pady=(0, self.metrics.px(4)))
+        for row, _, _ in self.detail_fields[len(model.details) :]:
+            if row.winfo_manager():
+                row.pack_forget()
+        if model.result and not self.result_button.winfo_manager():
+            if self.panel_button:
+                self.result_button.pack(anchor="w", pady=(5, 0), before=self.panel_button)
+            else:
+                self.result_button.pack(anchor="w", pady=(5, 0))
+        elif not model.result and self.result_button.winfo_manager():
+            self.result_button.pack_forget()
+        if self.panel_button is None and (url := PROVIDER_PANELS.get(model.key)):
 
             def open_panel() -> None:
                 webbrowser.open_new_tab(url)
 
-            button(
+            self.panel_button = button(
                 self.details,
                 "Abrir panel",
                 open_panel,
                 "Abrir la página oficial del proveedor",
-            ).pack(anchor="w", pady=(5, 0))
-        self._wrap_details()
+            )
+            self.panel_button.pack(anchor="w", pady=(5, 0))
 
     def _show_result(self) -> None:
         if self.model and self.model.result:
@@ -344,23 +377,29 @@ class AgentCard(tk.Canvas):
         status_text = model.status if show_status else ""
         if self.state.cget("text") != status_text or self.state.cget("fg") != model.status_color:
             self.state.configure(text=status_text, fg=model.status_color)
-        previous = old.quotas if old and old.present is not False else ()
         visible = model.quotas if model.present is not False else ()
-        if old is None or old.present != model.present or len(previous) != len(visible):
-            self.quota_message.pack_forget()
-            if not visible and model.present is not False:
+        if model.present is not False:
+            if not self.quota_area.winfo_manager():
+                self.quota_area.pack(fill="x", pady=(self.metrics.px(5), 0), after=self.head)
+        elif self.quota_area.winfo_manager():
+            self.quota_area.pack_forget()
+        if not visible and model.present is not False:
+            if self.quota_message.cget("text") != model.quota_message:
+                self.quota_message.configure(text=model.quota_message)
+            if not self.quota_message.winfo_manager():
                 self.quota_message.pack(fill="x")
-            for index, bar in enumerate(self.bars):
+        elif self.quota_message.winfo_manager():
+            self.quota_message.pack_forget()
+        for index, bar in enumerate(self.bars):
+            if index < len(visible):
+                bar.update_value(visible[index])
+                if not bar.winfo_manager():
+                    bar.pack(fill="x", pady=(0, self.metrics.px(2)))
+            elif bar.winfo_manager():
                 bar.pack_forget()
-                if index < len(visible):
-                    gap = self.metrics.px(10) if index == 0 and len(model.quotas) > 1 else 0
-                    bar.pack(side="left", fill="x", expand=True, padx=(0, gap))
-        if not model.quotas:
-            self.quota_message.configure(text=model.quota_message)
-        for bar, quota in zip(self.bars, model.quotas, strict=False):
-            bar.update_value(quota)
         if model.warning:
-            self.warning.configure(text=model.warning)
+            if old is None or old.warning != model.warning:
+                self.warning.configure(text=model.warning)
             if not self.warning.winfo_manager():
                 if self.details.winfo_manager():
                     self.warning.pack(fill="x", pady=(self.metrics.px(7), 0), before=self.details)
@@ -374,5 +413,6 @@ class AgentCard(tk.Canvas):
                 self.details.pack(fill="x", pady=(self.metrics.px(8), 0))
         elif self.details.winfo_manager():
             self.details.pack_forget()
-        self.chevron.configure(text="-" if expanded else "+", fg=s.BLUE if expanded else s.TEXT)
-        self._size()
+        chevron = "-" if expanded else "+"
+        if self.chevron.cget("text") != chevron:
+            self.chevron.configure(text=chevron, fg=s.BLUE if expanded else s.TEXT)

@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot, UsageBreakdown
+from agent_control_hub.models import (
+    AgentState,
+    DeviceSnapshot,
+    PlatformSnapshot,
+    TaskInfo,
+    UsageBreakdown,
+)
 from agent_control_hub.widget import Widget
 
 
@@ -31,6 +37,9 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
                     display_name="OpenAI Codex",
                     status=AgentState.COMPLETED,
                     weekly_remaining_pct=84,
+                    task=TaskInfo(
+                        status=AgentState.WORKING, activity="Leyendo", last_result="Informe inicial"
+                    ),
                     usage=UsageBreakdown(context_used_percent_estimated=83),
                 ),
                 PlatformSnapshot(
@@ -53,17 +62,44 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
         root.update()
         assert widget.cards["codex"].expanded
         assert root.winfo_height() > compact_height
-        widget.snapshot.platforms[1].monthly_remaining_pct = 31
-        widget.draw()
-        root.update()
+        fields = tuple(card.detail_fields)
+        outline = card.find_withtag("card")
+        geometry = root.winfo_geometry()
+        pulse = widget._pulse_job
+        copilot = widget.cards["copilot"]
+        meter = copilot.bars[0].track.find_all()
+        refresh_events: list[str] = []
+        for element in (card, card.details, card.result_button):
+            element.bind("<Unmap>", lambda _event: refresh_events.append("unmap"), add="+")
+        for activity, quota in (("Empezando", 31), ("Revisando", 32)):
+            widget.snapshot.platforms[0].task = TaskInfo(
+                status=AgentState.WORKING, activity=activity, last_result="Informe actual"
+            )
+            widget.snapshot.platforms[1].monthly_remaining_pct = quota
+            widget.draw()
+            root.update()
+            assert tuple(card.detail_fields) == fields
+            assert card.find_withtag("card") == outline
+            assert copilot.bars[0].track.find_all() == meter
+            assert root.winfo_geometry() == geometry
+            assert widget._pulse_job == pulse
+        assert not refresh_events
+        assert any(field.cget("text") == "Revisando" for _, _, field in fields)
         assert widget.cards["codex"] is card and card.expanded
         assert widget.cards["copilot"].bars[0].value is not None
-        assert widget.cards["copilot"].bars[0].value.percent == 31
+        assert widget.cards["copilot"].bars[0].value.percent == 32
 
         widget.snapshot.platforms[1].monthly_remaining_pct = 0
         widget.draw()
         root.update()
         assert widget.model and widget.model.alert and widget.model.alert.severity == 2
+
+        # Clearing that alert does not pulse again for the remaining context warning.
+        widget.snapshot.platforms[1].monthly_remaining_pct = 20
+        widget.draw()
+        root.update()
+        assert widget._pulse_job is None
+        widget.snapshot.platforms[1].monthly_remaining_pct = 0
 
         widget.toggle_all()
         root.update()

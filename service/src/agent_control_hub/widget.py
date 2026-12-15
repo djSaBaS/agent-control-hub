@@ -99,6 +99,8 @@ class Widget:
         self.list_override: bool | None = None
         self.list_visible = True
         self._layout_pending = False
+        self._inner_width = 0
+        self._scroll_region: tuple[int, int, int, int] | None = None
         self._placement: tuple[int, int, int, int] | None = None
         self.drag_origin = (0, 0)
         self.drag_pointer = (0, 0)
@@ -317,8 +319,9 @@ class Widget:
         )
         self.fold.configure(text="-" if self.list_visible else "+")
         if not self.list_visible:
-            self.body.pack_forget()
-            self.toolbar.pack_forget()
+            if self.body.winfo_manager():
+                self.body.pack_forget()
+                self.toolbar.pack_forget()
             self._queue_layout()
             return
         if not self.body.winfo_manager():
@@ -359,6 +362,8 @@ class Widget:
         key = tuple(sorted((card.key, card.severity) for card in model.cards if card.severity))
         if key == self._alert_key:
             return
+        previous = dict(self._alert_key)
+        new_alert = any(severity > previous.get(agent, 0) for agent, severity in key)
         self._alert_key = key
         if self._pulse_job is not None:
             self.root.after_cancel(self._pulse_job)
@@ -370,7 +375,7 @@ class Widget:
             self._pulse_job = self.root.after(500, pulse, step + 1) if step < 4 else None
 
         # Two slow pulses on a new alert; keep the semantic color steady afterwards.
-        if alert and self.preferences.pulse_alerts:
+        if alert and new_alert and self.preferences.pulse_alerts:
             pulse(0)
         else:
             self.icon.itemconfigure(self.icon_line, fill=color)
@@ -436,7 +441,9 @@ class Widget:
         ttk.Button(group, text="Guardar", command=save).pack(anchor="e", pady=(6, 0))
 
     def _fit_width(self, event: tk.Event[Any]) -> None:
-        self.viewport.itemconfigure(self.inner_id, width=event.width)
+        if self._inner_width != event.width:
+            self._inner_width = event.width
+            self.viewport.itemconfigure(self.inner_id, width=event.width)
         self._queue_layout()
 
     def _queue_layout(self) -> None:
@@ -461,7 +468,12 @@ class Widget:
         limit = min(m.px(self.preferences.height), max(m.px(60), int(area.height * 0.78)))
         view_height = min(rows, limit)
         if self.list_visible:
-            self.viewport.configure(height=view_height, scrollregion=(0, 0, width, rows))
+            if int(self.viewport.cget("height")) != view_height:
+                self.viewport.configure(height=view_height)
+            region = (0, 0, width, rows)
+            if self._scroll_region != region:
+                self._scroll_region = region
+                self.viewport.configure(scrollregion=region)
             if rows > limit and not self.scroll.winfo_manager():
                 self.scroll.pack(side="right", fill="y", before=self.viewport)
             elif rows <= limit and self.scroll.winfo_manager():

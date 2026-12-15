@@ -167,4 +167,4 @@ CoreS3 SE es el candidato preferente para una pequeña serie comercial, acompañ
 Apache License 2.0. Consulta [LICENSE](LICENSE).
 
 Para ampliar el widget, consulta [las cuotas opcionales de Gemini y Copilot](docs/widget-quotas.md) y [los avisos y métricas de Claude Code, Qwen Code y Hermes](docs/widget-metrics.md), incluida la detección opcional de Cursor y el saldo API de Runway. El extra de Copilot utiliza Microsoft Copilot SDK 2.x para CLI con protocolo 4. Si la consulta de Gemini falla, el widget distingue el último dato del actual; para los límites del proveedor de Hermes remite a `/usage`.
-El color de la cuota distingue agotada, disponible y sin datos vigentes. Una bolita separada indica si se detecta la aplicación en Windows. Cuando la cuota se agota, la hora de reinicio confirmada aparece en amarillo en el widget plegado.
+El color de la cuota distingue agotada, disponible y sin datos vigentes. Una bolita separada indica si se detecta la aplicación en Windows. En el resumen, los porcentajes se leen en la misma columna y el reinicio confirmado aparece en su propia línea. El refresco normal no anima el icono ni vuelve a montar los detalles abiertos.

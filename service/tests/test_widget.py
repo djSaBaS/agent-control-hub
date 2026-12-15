@@ -67,7 +67,7 @@ def test_quota_thresholds(pct: float, color: str) -> None:
     quota = Quota("Ventana", pct)
     assert quota.color == color
     if 0 < pct < 1:
-        assert quota.text == "Ventana <1%"
+        assert quota.amount == "<1 %"
 
 
 @pytest.mark.parametrize("state", list(AgentState))
@@ -106,7 +106,8 @@ def test_exhausted_message_uses_last_affected_window() -> None:
         ),
     )
     card = make_dashboard(snapshot, NOW).cards[0]
-    assert card.warning == f"Cuota agotada · Reinicio {later.astimezone():%d/%m a las %H:%M}"
+    assert tuple(quota.label for quota in card.quotas) == ("5 h", "Semana")
+    assert card.warning == f"Cuota agotada\nReinicio {later.astimezone():%d/%m a las %H:%M}"
     platform.rate_limits.secondary.remaining_percent = 50
     assert (
         make_dashboard(snapshot, NOW).cards[0].warning.endswith(soon.astimezone().strftime("%H:%M"))

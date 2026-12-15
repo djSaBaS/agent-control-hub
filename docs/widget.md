@@ -30,8 +30,10 @@ El servicio de Codex, Hermes, Gemini y Copilot arranca en segundo plano, sin ter
   detalles. Si vuelve a detectarse una aplicación, el panel muestra las tarjetas.
 - **Resumen** con nombre, estado en español y cuota disponible. Cada barra es
   el porcentaje restante: verde >50 %, amarillo >20 %, naranja >0 % y rojo a
-  0 %. Las cuotas no disponibles no dibujan barra. El agotamiento muestra
-  en amarillo el reinicio confirmado.
+  0 %. Los porcentajes se alinean a la derecha y el reinicio de una cuota
+  agotada tiene su propia línea. Sin una lectura vigente no se dibuja barra.
+  Si el proveedor identifica la ventana de 5 horas, verás «5 h»; si no informa
+  de la duración, se muestra «Ventana».
 - **Detalle** con el control **+** de cada tarjeta o **Ver detalles** para todas.
   Incluye los datos disponibles, hasta tres eventos distintos y **Ver resultado**
   para leer todo el resultado conservado en el snapshot. No abre enlaces ni
@@ -55,7 +57,9 @@ y Esc pliega el panel. La geometría y el estado de fijación se recuerdan en
 
 El engranaje permite elegir agentes visibles y desactivar la animación.
 Un aviso nuevo cambia el color del icono y, si está activada la animación, pulsa
-dos veces sin bloquear el widget. La tarjeta conserva un texto específico y las
+dos veces sin bloquear el widget. La actualización normal solo modifica las
+cifras o textos que cambian; no vuelve a abrir el panel ni pliega los detalles.
+La tarjeta conserva un texto específico y las
 aplicaciones cerradas quedan en pequeño, sin barra. Consulta [qué métricas y
 avisos admite cada integración](widget-metrics.md).
 
