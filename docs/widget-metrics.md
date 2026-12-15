@@ -7,14 +7,18 @@ mientras la fuente siga devolviendo una lectura vigente.
 
 - **Rojo:** una ventana de cuota publicada por el proveedor ha llegado a cero.
   Si informa una hora de reinicio, aparece junto al aviso.
-- **Amarillo:** el contexto de la conversación está al 80 % o más. El texto recomienda
-  el comando de esa aplicación, sin ejecutarlo: Hermes `/compress` o `/new`; Claude
-  Code `/compact` o `/clear`. Compactar no restablece una cuota de cuenta.
+- **Amarillo:** solo Hermes sugiere `/compress` o `/new` al llegar al 80 % de
+  contexto cuando no hay un porcentaje de cuota vigente. Si no hay tampoco
+  una cifra de contexto reciente, no hay aviso. Compactar no recupera cuota.
+  Los demás agentes pueden mostrar contexto en el detalle, sin sugerir comandos.
 - **Sin dato:** no se completa con estimaciones de coste ni con tokens acumulados.
   El porcentaje de contexto de Codex, donde esté disponible, se etiqueta como estimado.
 
 ## Claude Code y Qwen Code (opcional)
 
+Marcar la casilla solo muestra la tarjeta: no activa la recogida de datos.
+Mientras no haya una lectura reciente aparece «Sin lectura local».
+Para recibir métricas, conecta la línea de estado oficial del CLI una vez.
 El widget recibe el JSON que el propio CLI envía a su línea de estado. No modifica
 otros programas, no lee archivos de sesión o credenciales y solo guarda las cifras
 necesarias en una carpeta local. La integración es voluntaria y **reemplaza el
@@ -22,9 +26,9 @@ comando de línea de estado elegido**: haz una copia si ya tienes uno. Usar una 
 absoluta al Python del widget evita depender del PATH personal.
 
 En Windows, instala el widget según [la guía de instalación](widget.md#windows).
-Ejemplos con una carpeta sin espacios para simplificar el comando; reemplaza la ruta
-por la tuya. Si hay espacios, entrecomilla toda la ruta del ejecutable en el comando
-(escapa las comillas como `\"` en el JSON). No sustituyas el resto del archivo.
+Sustituye `C:/dev/widget agent` por la carpeta donde instalaste el widget.
+Estos ejemplos ya incluyen las comillas que necesita una ruta con espacios.
+Añade solo el bloque correspondiente, sin sustituir el resto del archivo.
 
 Para [Claude Code](https://code.claude.com/docs/en/statusline), incorpora en
 `~/.claude/settings.json`:
@@ -33,7 +37,7 @@ Para [Claude Code](https://code.claude.com/docs/en/statusline), incorpora en
 {
   "statusLine": {
     "type": "command",
-    "command": "C:/dev/agent-control-hub/service/.venv-widget/Scripts/python.exe -m agent_control_hub.widget_statusline claude"
+    "command": "\"C:/dev/widget agent/service/.venv-widget/Scripts/python.exe\" -m agent_control_hub.widget_statusline claude"
   }
 }
 ```
@@ -46,7 +50,7 @@ incorpora en `~/.qwen/settings.json`:
   "ui": {
     "statusLine": {
       "type": "command",
-      "command": "C:/dev/agent-control-hub/service/.venv-widget/Scripts/python.exe -m agent_control_hub.widget_statusline qwen-code"
+      "command": "\"C:/dev/widget agent/service/.venv-widget/Scripts/python.exe\" -m agent_control_hub.widget_statusline qwen-code"
     }
   }
 }
@@ -56,7 +60,12 @@ En macOS, usa la ruta absoluta equivalente a
 `service/.venv-widget/bin/python`. Reinicia el CLI que hayas configurado y usa
 una sesión normal. El widget no abre el CLI ni envía consultas al modelo. El
 puente acepta como máximo 256 KiB por actualización y caduca a los tres minutos;
-las ventanas de cuota caducan también al llegar a su propio reinicio.
+las ventanas de cuota caducan también al llegar a su propio reinicio. Si la
+tarjeta sigue sin datos, comprueba que la propia línea de estado muestre
+«Agent Control Hub» y que aparezca `claude.json` o `qwen-code.json` en la carpeta
+`widget-metrics` bajo `%LOCALAPPDATA%/AgentControlHub` (Windows) o
+`~/Library/Application Support/AgentControlHub` (macOS). No hace falta compartir
+el JSON ni el historial para verificar que existe.
 
 | Superficie | Fuente | Datos |
 | --- | --- | --- |
@@ -83,19 +92,11 @@ complementos, no consulta saldos por endpoints privados ni usa cookies.
 
 En **⚙ → Proveedores opcionales**, activa solo los que utilices.
 
-- **Cursor** detecta `cursor.exe` en Windows. En el detalle, **Abrir panel** lleva
-  al [panel oficial de Cursor](https://cursor.com/dashboard). En macOS la
-  presencia queda sin comprobar mientras no haya detección nativa. No lee la
-  cuota de la cuenta personal ni pide una clave de administración de equipo.
-- **Runway API** consulta el saldo de la organización API, no los créditos de la
-  suscripción web. Configura `RUNWAYML_API_SECRET` en el entorno local desde el
-  que arrancas el widget, usando tu gestor de secretos o el entorno de tu
-  terminal. No pegues la clave en el chat, en estos archivos ni en el repositorio.
-  Vuelve a abrir el widget y activa **Runway API**. El modo demo no consulta la
-  cuenta, y el proceso de monitorización de los demás agentes no recibe la clave.
+- **Cursor** detecta `cursor.exe` en Windows. No hay una fuente de cuota
+  personal local verificada; en macOS tampoco se comprueba presencia.
+- **Runway** no tiene una fuente de créditos locales verificada. La tarjeta
+  informa de ello y no muestra un saldo. Si configuraste
+  `RUNWAYML_API_SECRET` solo para el widget, ya no hace falta mantenerla.
 
-Runway consulta únicamente [el saldo de la organización](https://docs.dev.runwayml.com/api/#get-organization-information)
-aproximadamente cada cinco minutos y nunca genera vídeo ni compra créditos.
-Si el saldo llega a cero, muestra un aviso rojo; si se pierde la lectura,
-muestra el diagnóstico, no «0 créditos». Los créditos son un saldo absoluto,
-no un porcentaje ni una ventana con reinicio. No hay entrada manual de saldo.
+No se abren paneles web ni se leen cookies, perfiles de navegador,
+credenciales o claves API. El modo demo no lee métricas ni preferencias reales.

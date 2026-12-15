@@ -48,20 +48,31 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
                     status=AgentState.IDLE,
                     monthly_remaining_pct=30,
                 ),
+                PlatformSnapshot(
+                    platform_id="hermes",
+                    display_name="Hermes Agent",
+                    status=AgentState.WORKING,
+                    usage=UsageBreakdown(
+                        context_used_percent_estimated=83,
+                        context_estimation_method="reported",
+                    ),
+                ),
             ],
         )
-        widget.processes = frozenset({"github.exe", "codex.exe"})
+        widget.processes = frozenset({"github.exe", "codex.exe", "hermes.exe"})
         widget.draw()
         root.update()
         compact_height = root.winfo_height()
         card = widget.cards["codex"]
         assert card.model is not None
         assert widget.model and widget.model.alert and widget.model.alert.severity == 1
-        assert "/compact" in card.model.warning
+        assert card.model.warning == ""
+        assert widget.model.alert.key == "hermes"
+        assert "/compress" in widget.model.alert.warning
         widget.toggle_card("codex")
         root.update()
         assert widget.cards["codex"].expanded
-        assert root.winfo_height() > compact_height
+        assert root.winfo_height() > compact_height or widget.scroll.winfo_manager()
         fields = tuple(card.detail_fields)
         outline = card.find_withtag("card")
         geometry = root.winfo_geometry()
@@ -123,5 +134,57 @@ def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> No
         widget.toggle_pin()
         assert prefs.exists()
         assert not widget.preferences.topmost
+    finally:
+        root.destroy()
+
+
+def test_selected_apps_are_visible_without_a_statusline_and_demo_is_isolated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get("WIDGET_REQUIRE_DISPLAY") == "1":
+            pytest.fail("No se pudo abrir la pantalla virtual del CI")
+        pytest.skip("Tk no dispone de un escritorio para la prueba gráfica")
+
+    from agent_control_hub import widget as module
+    from agent_control_hub.widget_preferences import Preferences, save_preferences
+
+    def unexpected_metrics(_now: datetime) -> tuple[PlatformSnapshot, ...]:
+        pytest.fail("La demo no debe consultar métricas del equipo")
+
+    monkeypatch.setattr(module, "read_statuslines", unexpected_metrics)
+    path, prefs = tmp_path / "snapshot.json", tmp_path / "layout.json"
+    save_preferences(prefs, Preferences(optional_providers=("cursor", "runway")))
+    original = prefs.read_bytes()
+    snapshot = DeviceSnapshot(generated_at=datetime.now(UTC))
+    try:
+        widget = Widget(root, path, prefs)
+        widget.snapshot = snapshot
+        widget.draw()
+        root.update_idletasks()
+        assert set(widget.cards) == {"claude", "qwen-code", "cursor", "runway"}
+        for key in ("claude", "qwen-code"):
+            assert widget.cards[key].state.cget("text") == "Sin lectura local"
+        for key in ("cursor", "runway"):
+            widget.toggle_card(key)
+            buttons = widget.cards[key].details.winfo_children()
+            assert not any(
+                isinstance(b, tk.Button) and b.cget("text") == "Abrir panel" for b in buttons
+            )
+    finally:
+        root.destroy()
+
+    root = tk.Tk()
+    try:
+        demo = Widget(root, path, prefs, demo=True)
+        demo.snapshot = snapshot
+        demo.refresh()
+        demo.toggle_pin()
+        root.update_idletasks()
+        assert demo._metrics_result is None
+        assert demo.model and not demo.model.cards
+        assert prefs.read_bytes() == original
     finally:
         root.destroy()

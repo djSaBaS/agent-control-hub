@@ -2,16 +2,20 @@
 
 ## Unreleased
 
-Vista previa del servicio: **0.2.0.dev1**. Sin publicación estable.
+Vista previa del servicio: **0.2.0.dev2**. Sin publicación estable.
 
 - Widget: porcentajes alineados, reinicio de cuota en su propia línea y detalles
   que se actualizan sin reconstruir las filas. El icono solo pulsa por avisos nuevos.
 
-- Widget: Cursor opcional con detección Windows y enlace oficial; Runway opcional con saldo
-  de la API por consulta HTTPS de solo lectura y aviso al agotarse. No hay saldos manuales.
+- Widget: el aviso de compactación solo se genera para Hermes (contexto ≥ 80 %,
+  sin cuota vigente). Los avisos de cuota agotada siguen siendo independientes.
+- Widget: Claude Code y Qwen Code permanecen visibles aunque su línea de estado
+  todavía no haya publicado métricas. La demo no usa métricas ni preferencias reales.
+- Widget: Cursor detecta el proceso local en Windows. Cursor y Runway no abren
+  paneles externos ni piden claves API; sin fuente local no muestran un saldo.
 
-- Widget: alertas independientes de cuota agotada y contexto al 80 %, icono con dos pulsos
-  opcionales, tarjetas compactas al cerrar la aplicación y selección local de agentes.
+- Widget: icono con dos pulsos opcionales, tarjetas compactas al cerrar
+  la aplicación y selección local de agentes.
 - Widget: exportación voluntaria desde la línea de estado oficial de Claude Code y Qwen Code,
   e importación local de `Current context` de Hermes; sin leer credenciales ni elevar consumo a cuota.
 

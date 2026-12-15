@@ -12,7 +12,6 @@ from tkinter import messagebox
 
 from agent_control_hub.widget import Widget
 from agent_control_hub.widget_preferences import application_data
-from agent_control_hub.widget_provider_balances import RUNWAY_KEY_ENV
 
 
 def config_for(service: Path, personal_dir: Path) -> Path:
@@ -63,8 +62,11 @@ def run(repo_root: Path) -> None:
             process = subprocess.Popen(
                 worker_args(python, snapshot, config=config, demo=demo),
                 cwd=service,
+                # Old configurations may still export this key. Do not pass it on.
                 env={
-                    key: value for key, value in os.environ.items() if key.upper() != RUNWAY_KEY_ENV
+                    key: value
+                    for key, value in os.environ.items()
+                    if key.upper() != "RUNWAYML_API_SECRET"
                 },
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -72,7 +74,7 @@ def run(repo_root: Path) -> None:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             try:
-                widget = Widget(root, snapshot, allow_online=not demo)
+                widget = Widget(root, snapshot, demo=demo)
                 widget.refresh()
                 root.deiconify()
 

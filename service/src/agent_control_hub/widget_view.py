@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 
 from agent_control_hub import widget_style as style
 from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot
+from agent_control_hub.widget_preferences import OPTIONAL_PROVIDERS
 from agent_control_hub.widget_presence import application_is_open
-from agent_control_hub.widget_provider_balances import PROVIDER_NAMES, RunwayBalance
+from agent_control_hub.widget_statusline import NAMES
 
 STALE_SECONDS = 30
 STATUS = {
@@ -113,7 +114,7 @@ class CardView:
     details: tuple[tuple[str, str], ...]
     result: str
     severity: int = 0
-    web_only: bool = False
+    track_presence: bool = True
 
 
 @dataclass(frozen=True)
@@ -132,7 +133,7 @@ class Dashboard:
 
     @property
     def all_closed(self) -> bool:
-        desktop = tuple(c for c in self.cards if not c.web_only)
+        desktop = tuple(c for c in self.cards if c.track_presence)
         return bool(desktop) and not self.warning and all(c.present is False for c in desktop)
 
 
@@ -228,12 +229,25 @@ def _quota_message(platform: PlatformSnapshot, available: bool) -> str:
     return "Cuota no disponible"
 
 
-CONTEXT_ACTIONS = {
-    "hermes": "Usa /compress para seguir o /new para otra tarea.",
-    "claude": "Usa /compact para seguir o /clear para otra tarea.",
-    "codex": "Usa /compact para seguir o inicia otra conversación.",
-    "qwen-code": "Usa /compress para seguir o inicia otra conversación.",
-}
+# This advice belongs to Hermes context, never to another app or a quota reading.
+HERMES_CONTEXT_ACTION = "Usa /compress para seguir o /new para otra tarea."
+
+
+def _statusline_placeholder(key: str, processes: frozenset[str] | None) -> CardView:
+    present = application_is_open(key, processes)
+    return CardView(
+        key,
+        NAMES[key],
+        present,
+        "Sin lectura local",
+        style.MUTED,
+        (),
+        "Sin lectura reciente de la línea de estado",
+        "",
+        (("Fuente", "Activa la línea de estado del CLI y abre una sesión"),),
+        "",
+        track_presence=present is not None,
+    )
 
 
 def make_dashboard(
@@ -244,7 +258,8 @@ def make_dashboard(
     hidden_agents: tuple[str, ...] = (),
     live_metric_ids: frozenset[str] = frozenset(),
     optional_providers: tuple[str, ...] = (),
-    runway: RunwayBalance | None = None,
+    *,
+    show_statusline_cards: bool = False,
 ) -> Dashboard:
     if snapshot is None:
         return Dashboard((), "Sin captura", worker_error or "Esperando datos del servicio…")
@@ -280,20 +295,29 @@ def make_dashboard(
                 else "Contexto estimado"
             )
             context_text = f"{prefix}: {round(context)}%"
-            if context >= 80 and platform.platform_id in CONTEXT_ACTIONS:
-                context_warning = f"{context_text} · {CONTEXT_ACTIONS[platform.platform_id]}"
+            if context >= 80 and platform.platform_id == "hermes" and not quotas:
+                context_warning = f"{context_text} · {HERMES_CONTEXT_ACTION}"
         warning_text = "\n".join(
             value
             for value in (_reset_warning(platform, now) if exhausted else "", context_warning)
             if value
         )
-        details = _details(platform, present, bool(not available), exhausted)
+        if (
+            show_statusline_cards
+            and platform.platform_id in {"claude", "qwen-code"}
+            and not (quotas or context_text or (available and platform.status_message))
+        ):
+            cards.append(_statusline_placeholder(platform.platform_id, processes))
+            continue
+        details = _details(platform, present, not available, exhausted)
         if context_text:
             details += (("Contexto", context_text),)
         if available and platform.cost_today is not None:
             details += (("Coste observado hoy", f"{platform.cost_today:.4f} USD"),)
         status, color = STATUS.get(platform.status, ("Desconocido", style.MUTED))
-        if stale or worker_error:
+        if platform.platform_id in {"claude", "qwen-code"} and available:
+            status, color = "Lectura local", style.BLUE
+        elif stale or worker_error:
             status, color = "Sin datos recientes", style.MUTED
         cards.append(
             CardView(
@@ -310,50 +334,44 @@ def make_dashboard(
                 2 if exhausted else 1 if context_warning else 0,
             )
         )
+    if show_statusline_cards:
+        seen = {card.key for card in cards}
+        for key in ("claude", "qwen-code"):
+            if key not in seen and key not in hidden_agents:
+                cards.append(_statusline_placeholder(key, processes))
     if "cursor" in optional_providers:
         present = application_is_open("cursor", processes)
         cards.append(
             CardView(
                 "cursor",
-                PROVIDER_NAMES["cursor"],
+                OPTIONAL_PROVIDERS["cursor"],
                 present,
                 PRESENCE[present],
                 style.GREEN if present else style.MUTED,
                 (),
-                "Cuota personal: consulta el panel",
+                "Cuota local no disponible",
                 "",
-                (("Cuota", "No hay una lectura automática para la cuenta personal"),),
+                (("Cuota", "Sin fuente local de cuota verificada"),),
                 "",
             )
         )
     if "runway" in optional_providers:
-        runway = runway or RunwayBalance()
-        status = runway.status
-        balance = runway.credits
-        text = (
-            f"Créditos API: {balance:,.8f}".rstrip("0").rstrip(".")
-            if balance is not None
-            else status
-        )
-        if balance is not None and 0 < balance < 0.00000001:
-            text = "Créditos API: <0.00000001"
         cards.append(
             CardView(
                 "runway",
-                PROVIDER_NAMES["runway"],
+                OPTIONAL_PROVIDERS["runway"],
                 None,
-                "Saldo API",
-                style.BLUE if balance is not None else style.MUTED,
+                "Sin fuente local",
+                style.MUTED,
                 (),
-                text,
-                "Créditos API agotados" if balance == 0 else "",
-                (("Origen", "Organización API de Runway, no suscripción web"), ("Estado", status)),
+                "Créditos locales no disponibles",
                 "",
-                2 if balance == 0 else 0,
-                web_only=True,
+                (("Fuente", "No hay una lectura local verificada para Runway"),),
+                "",
+                track_presence=False,
             )
         )
-    desktop = [card for card in cards if not card.web_only]
+    desktop = [card for card in cards if card.track_presence]
     known = sum(c.present is not None for c in desktop)
     opened = sum(c.present is True for c in desktop)
     count_text = (

@@ -9,7 +9,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from agent_control_hub import widget_style as style
-from agent_control_hub.widget_provider_balances import PROVIDER_NAMES
+
+# Preserve opt-in choices from previous versions, without using account credentials.
+OPTIONAL_PROVIDERS = {"cursor": "Cursor", "runway": "Runway"}
 
 
 @dataclass
@@ -69,7 +71,7 @@ def load_preferences(path: Path) -> Preferences:
             else (),
             pulse_alerts=data.get("pulse_alerts") is not False,
             optional_providers=tuple(
-                key for key in PROVIDER_NAMES if isinstance(optional, list) and key in optional
+                key for key in OPTIONAL_PROVIDERS if isinstance(optional, list) and key in optional
             ),
         )
     except (OSError, ValueError):
