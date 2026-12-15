@@ -24,6 +24,10 @@ class PlatformSettings(BaseModel):
     alerts_enabled: bool = True
     # Controla si se pueden lanzar acciones desde el dispositivo.
     actions_enabled: bool = False
+    # Informe oficial de facturación, importado localmente y sin credenciales.
+    copilot_usage_file: Path | None = None
+    # Alternativa local cuando el lanzador gráfico no hereda el PATH de la terminal.
+    antigravity_cli_path: Path | None = None
 
 
 # Construye la configuración segura utilizada cuando no existe archivo.

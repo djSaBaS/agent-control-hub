@@ -1,5 +1,10 @@
 # Integración con GitHub Copilot
 
+Para mostrar la cuota de Chat en el widget, consulta la
+[guía de cuotas](widget-quotas.md#cuotas-opcionales-del-widget). El SDK opcional
+usa la sesión de Copilot CLI y no modifica las funciones de interacción descritas aquí.
+
+
 ## Objetivo
 
 GitHub Copilot se integrará como una plataforma independiente dentro de Agent Control Hub.

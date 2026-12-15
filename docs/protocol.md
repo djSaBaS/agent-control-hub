@@ -13,7 +13,7 @@ El firmware conserva el último snapshot válido cuando recibe JSON incompleto, 
 
 ## Compatibilidad
 
-La versión permanece en `1.0`. Los campos añadidos son opcionales y el firmware puede ignorarlos. Los campos anteriores `token_usage`, `rate_limits`, `weekly_remaining_pct`, `rolling_remaining_pct` y `next_reset_at` se mantienen.
+La versión permanece en `1.0`. Los campos añadidos son opcionales y el firmware puede ignorarlos. Los campos anteriores `token_usage`, `rate_limits`, `weekly_remaining_pct`, `rolling_remaining_pct` y `next_reset_at` se mantienen. La cuota mensual se publica como `monthly_remaining_pct` solo cuando existe; el firmware actual no la confunde con una ventana de 5 horas.
 
 Un valor no disponible se envía como `null`. No se inventan costes, cuotas, agentes ni porcentajes de progreso.
 

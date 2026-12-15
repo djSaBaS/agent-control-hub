@@ -55,6 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Genera una instantánea y finaliza.",
     )
     parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Publica el archivo sin escribir instantáneas en la consola.",
+    )
+    parser.add_argument(
         "--mock",
         action="store_true",
         help="Fuerza datos simulados e ignora la selección de plataformas.",
@@ -152,7 +157,10 @@ def main(args: argparse.Namespace) -> int:
                     "se conserva la última captura válida.",
                     file=sys.stderr,
                 )
-            print(payload.decode("utf-8"), end="")
+            # El lanzador gráfico no consume stdout; evitar codificar cada
+            # instantánea en la página de códigos de una consola de Windows.
+            if not getattr(args, "quiet", False):
+                print(payload.decode("utf-8"), end="")
             if args.once:
                 break
             time.sleep(interval)

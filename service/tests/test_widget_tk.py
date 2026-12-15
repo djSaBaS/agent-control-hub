@@ -1,0 +1,127 @@
+"""Prueba gráfica real cuando existe un escritorio (o servidor X de pruebas)."""
+
+import os
+import tkinter as tk
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from agent_control_hub.models import (
+    AgentState,
+    DeviceSnapshot,
+    PlatformSnapshot,
+    TaskInfo,
+    UsageBreakdown,
+)
+from agent_control_hub.widget import Widget
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5, 2.0])
+def test_three_views_and_incremental_updates(tmp_path: Path, scale: float) -> None:
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get("WIDGET_REQUIRE_DISPLAY") == "1":
+            pytest.fail("No se pudo abrir la pantalla virtual del CI")
+        pytest.skip("Tk no dispone de un escritorio para la prueba gráfica")
+    try:
+        root.tk.call("tk", "scaling", scale * 96 / 72)
+        prefs = tmp_path / "layout.json"
+        widget = Widget(root, tmp_path / "snapshot.json", prefs)
+        widget.snapshot = DeviceSnapshot(
+            generated_at=datetime.now(UTC),
+            platforms=[
+                PlatformSnapshot(
+                    platform_id="codex",
+                    display_name="OpenAI Codex",
+                    status=AgentState.COMPLETED,
+                    weekly_remaining_pct=84,
+                    task=TaskInfo(
+                        status=AgentState.WORKING, activity="Leyendo", last_result="Informe inicial"
+                    ),
+                    usage=UsageBreakdown(context_used_percent_estimated=83),
+                ),
+                PlatformSnapshot(
+                    platform_id="copilot",
+                    display_name="GitHub Copilot",
+                    status=AgentState.IDLE,
+                    monthly_remaining_pct=30,
+                ),
+            ],
+        )
+        widget.processes = frozenset({"github.exe", "codex.exe"})
+        widget.draw()
+        root.update()
+        compact_height = root.winfo_height()
+        card = widget.cards["codex"]
+        assert card.model is not None
+        assert widget.model and widget.model.alert and widget.model.alert.severity == 1
+        assert "/compact" in card.model.warning
+        widget.toggle_card("codex")
+        root.update()
+        assert widget.cards["codex"].expanded
+        assert root.winfo_height() > compact_height
+        fields = tuple(card.detail_fields)
+        outline = card.find_withtag("card")
+        geometry = root.winfo_geometry()
+        pulse = widget._pulse_job
+        copilot = widget.cards["copilot"]
+        meter = copilot.bars[0].track.find_all()
+        refresh_events: list[str] = []
+        for element in (card, card.details, card.result_button):
+            element.bind("<Unmap>", lambda _event: refresh_events.append("unmap"), add="+")
+        for activity, quota in (("Empezando", 31), ("Revisando", 32)):
+            widget.snapshot.platforms[0].task = TaskInfo(
+                status=AgentState.WORKING, activity=activity, last_result="Informe actual"
+            )
+            widget.snapshot.platforms[1].monthly_remaining_pct = quota
+            widget.draw()
+            root.update()
+            assert tuple(card.detail_fields) == fields
+            assert card.find_withtag("card") == outline
+            assert copilot.bars[0].track.find_all() == meter
+            assert root.winfo_geometry() == geometry
+            assert widget._pulse_job == pulse
+        assert not refresh_events
+        assert any(field.cget("text") == "Revisando" for _, _, field in fields)
+        assert widget.cards["codex"] is card and card.expanded
+        assert widget.cards["copilot"].bars[0].value is not None
+        assert widget.cards["copilot"].bars[0].value.percent == 32
+
+        widget.snapshot.platforms[1].monthly_remaining_pct = 0
+        widget.draw()
+        root.update()
+        assert widget.model and widget.model.alert and widget.model.alert.severity == 2
+
+        # Clearing that alert does not pulse again for the remaining context warning.
+        widget.snapshot.platforms[1].monthly_remaining_pct = 20
+        widget.draw()
+        root.update()
+        assert widget._pulse_job is None
+        widget.snapshot.platforms[1].monthly_remaining_pct = 0
+
+        widget.toggle_all()
+        root.update()
+        assert all(item.expanded for item in widget.cards.values())
+        widget.processes = frozenset()
+        widget.draw()
+        root.update()
+        assert not widget.list_visible
+        assert root.winfo_height() < compact_height
+        widget.toggle_list()
+        root.update()
+        assert widget.list_visible and not widget.quiet_expanded
+        assert widget.cards["codex"].state.cget("text") == ""
+        assert not widget.cards["codex"].bars[0].winfo_manager()
+        assert not widget.cards["copilot"].bars[0].winfo_manager()
+        assert "Cuota agotada" in widget.cards["copilot"].warning.cget("text")
+        widget.open_settings()
+        assert widget._settings_window is not None
+        assert widget._settings_window.winfo_exists()
+
+        widget.toggle_pin()
+        assert prefs.exists()
+        assert not widget.preferences.topmost
+    finally:
+        root.destroy()

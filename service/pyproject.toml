@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-control-hub"
-version = "0.1.0"
+version = "0.2.0.dev1"
 description = "Local service for monitoring AI agents and sending normalized status to a physical display."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,6 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+copilot = ["microsoft-copilot-sdk==2.0.9"]
 dev = [
   "mypy>=1.10,<2",
   "pytest>=9.1.1,<10",
@@ -29,6 +30,7 @@ dev = [
 [project.scripts]
 agent-control = "agent_control_hub.main:run"
 agent-control-widget = "agent_control_hub.widget:run"
+agent-control-widget-metrics = "agent_control_hub.widget_statusline:run"
 
 [tool.setuptools.packages.find]
 where = ["src"]

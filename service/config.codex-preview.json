@@ -14,6 +14,14 @@
       "visible_on_device": true,
       "alerts_enabled": true,
       "actions_enabled": false
+    },
+    "antigravity": {
+      "enabled": true,
+      "alerts_enabled": false
+    },
+    "copilot": {
+      "enabled": true,
+      "alerts_enabled": false
     }
   }
 }

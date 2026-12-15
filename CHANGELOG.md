@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+Vista previa del servicio: **0.2.0.dev1**. Sin publicación estable.
+
+- Widget: porcentajes alineados, reinicio de cuota en su propia línea y detalles
+  que se actualizan sin reconstruir las filas. El icono solo pulsa por avisos nuevos.
+
+- Widget: Cursor opcional con detección Windows y enlace oficial; Runway opcional con saldo
+  de la API por consulta HTTPS de solo lectura y aviso al agotarse. No hay saldos manuales.
+
+- Widget: alertas independientes de cuota agotada y contexto al 80 %, icono con dos pulsos
+  opcionales, tarjetas compactas al cerrar la aplicación y selección local de agentes.
+- Widget: exportación voluntaria desde la línea de estado oficial de Claude Code y Qwen Code,
+  e importación local de `Current context` de Hermes; sin leer credenciales ni elevar consumo a cuota.
+
+- Widget: arrastre entre monitores de Windows, lanzador de Terminal para macOS y guía de instalación, demo, cuotas y USB.
+
+- Cuotas: Gemini conserva temporalmente la última lectura como antigua y reintenta fallos; Hermes distingue su proveedor y remite a /usage.
+
+- Widget: rediseño Fluent en Tkinter, modo de una sola línea, cuotas con barras, detalles por agente y preferencias persistentes. Se conserva la monitorización de los proveedores.
+
+- Widget: migra al SDK oficial de Copilot 2.x para conectar con CLI de protocolo 4 sin volver a iniciar sesión.
+
+- Widget: hora de reinicio en amarillo, presencia de GitHub Copilot de escritorio, detección de la ruta oficial de Antigravity CLI y cuota de Chat opcional mediante el SDK de GitHub.
+
+- Widget: conserva los cuatro paneles en cada ZIP, separa presencia de cuota y mantiene visible el diagnóstico si el servicio se detiene.
+
+- Widget: colores por cuota real y diagnósticos de las fuentes Gemini y Copilot.
+
+- Widget: integración opcional de la CLI oficial de Antigravity e importación local de créditos consumidos de Copilot.
+
 - Actualizadas las dependencias de servicio y desarrollo y las acciones de CI; sin cambios en el comportamiento de la aplicación.
 - Lanzador del widget de Windows sin consolas, con servicio en segundo plano y limpieza al cerrar.
 - Widget de escritorio para Windows (`agent-control-widget`). Ver `docs/widget.md`.

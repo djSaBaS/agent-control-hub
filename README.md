@@ -2,7 +2,21 @@
 
 Controlador físico y servicio local para supervisar agentes de inteligencia artificial desde dispositivos M5Stack.
 
-En Windows, consulta la [guía del widget de escritorio](docs/widget.md) para abrirlo sin consolas.
+## Instalar el widget
+
+La vista previa de esta rama usa el servicio **0.2.0.dev1**. Es una versión de
+desarrollo, no una release estable. Consulta los [cambios pendientes de publicar](CHANGELOG.md#unreleased).
+
+| Sistema | Guía y arranque | Estado |
+| --- | --- | --- |
+| **Windows** | [Instalación](docs/widget.md#windows) · [Lanzador sin consola](scripts/run-widget.pyw) | Vista previa disponible; el arrastre usa ahora el escritorio de varios monitores. |
+| **macOS** | [Guía paso a paso](docs/widget-macos.md) · [Lanzador para Terminal](scripts/run-widget.py) | Vista previa desde código con Python/Tk; validación en un Mac físico pendiente. |
+
+Archivos y requisitos: [Python con Tk para macOS](https://www.python.org/downloads/macos/),
+[dependencias del servicio](service/pyproject.toml) y
+[configuración de la vista previa](service/config.codex-preview.json).
+
+Para probar el panel no hacen falta **M5Stack, WAMP ni credenciales**: usa el modo demo. Para datos reales, instala solo los proveedores que uses según la [guía de cuotas](docs/widget-quotas.md). El hardware se configura por separado.
 
 ![Concepto de interfaz](docs/assets/interface-concept.png)
 
@@ -63,28 +77,29 @@ Consulta:
 
 ## Inicio rápido del servicio
 
-Requiere Python 3.11 o superior.
+El servicio funciona sin interfaz y requiere Python 3.11 o superior. Si buscas el
+widget, usa la tabla de instalación de arriba.
+
+**Windows (PowerShell, desde la raíz):**
 
 ```powershell
-cd service
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
-agent-control --once --mock
+python -m venv service\.venv
+.\service\.venv\Scripts\python.exe -m pip install -e .\service
+.\service\.venv\Scripts\agent-control.exe --once --mock
 ```
 
-Para utilizar configuración por plataforma:
+**macOS (Terminal, desde la raíz):**
 
-```powershell
-copy config.example.json config.local.json
-agent-control --config config.local.json --once
+```bash
+python3 -m venv service/.venv
+service/.venv/bin/python -m pip install -e ./service
+service/.venv/bin/agent-control --once --mock
 ```
 
-Para transmitir datos a un dispositivo conectado:
-
-```powershell
-agent-control --config config.local.json --port COM5
-```
+Para datos reales, copia [la configuración de ejemplo](service/config.example.json)
+a `service/config.local.json`, habilita tus plataformas y sustituye `--mock` por
+`--config service/config.local.json`. Para la conexión USB, añade `--port COM5`
+(según el puerto real en Windows) o consulta [USB en macOS](docs/widget-macos.md#opcional-conectar-un-m5stack).
 
 ## Configuración de plataformas
 
@@ -139,7 +154,7 @@ Primera versión:
 
 - M5Stack Core2.
 - Cable USB-C.
-- Ordenador Windows con el servicio local.
+- Equipo con el servicio local. Conexión USB documentada en Windows y pendiente de validar físicamente en macOS.
 
 Versiones compatibles previstas:
 
@@ -153,3 +168,6 @@ CoreS3 SE es el candidato preferente para una pequeña serie comercial, acompañ
 ## Licencia
 
 Apache License 2.0. Consulta [LICENSE](LICENSE).
+
+Para ampliar el widget, consulta [las cuotas opcionales de Gemini y Copilot](docs/widget-quotas.md) y [los avisos y métricas de Claude Code, Qwen Code y Hermes](docs/widget-metrics.md), incluida la detección opcional de Cursor y el saldo API de Runway. El extra de Copilot utiliza Microsoft Copilot SDK 2.x para CLI con protocolo 4. Si la consulta de Gemini falla, el widget distingue el último dato del actual; para los límites del proveedor de Hermes remite a `/usage`.
+El color de la cuota distingue agotada, disponible y sin datos vigentes. Una bolita separada indica si se detecta la aplicación en Windows. En el resumen, los porcentajes se leen en la misma columna y el reinicio confirmado aparece en su propia línea. El refresco normal no anima el icono ni vuelve a montar los detalles abiertos.
