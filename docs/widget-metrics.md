@@ -19,7 +19,8 @@ mientras la fuente siga devolviendo una lectura vigente.
 - La cuota disponible y el contexto ocupado son barras independientes. El reinicio
   se muestra junto a su ventana; la hora de actualización está en su tooltip.
 - En **Ver detalles**, una tarea activa muestra actividad; una parada muestra
-  resumen y pendiente. **Ver resultado** abre la última respuesta final de Codex
+  resumen y pendiente. Las filas se adaptan al ancho de cada tarjeta sin recortar
+  las líneas del resumen. **Ver resultado** abre la última respuesta final de Codex
   que la fuente haya publicado, con Markdown básico y copia por acción explícita.
   El texto local se sanea y se limita a 16.000 caracteres. Si solo hay un resumen,
   el lector lo indica en vez de llamarlo respuesta completa.

@@ -4,7 +4,7 @@ Controlador físico y servicio local para supervisar agentes de inteligencia art
 
 ## Instalar el widget
 
-La vista previa de esta rama usa el servicio **0.2.0.dev4**. Es una versión de
+La vista previa de esta rama usa el servicio **0.2.0.dev5**. Es una versión de
 desarrollo, no una release estable. Consulta los [cambios pendientes de publicar](CHANGELOG.md#unreleased).
 
 | Sistema | Guía y arranque | Estado |

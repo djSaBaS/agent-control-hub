@@ -231,3 +231,49 @@ def test_contracting_details_at_bottom_resets_canvas_before_next_refresh(tmp_pat
         assert not any(card.expanded for card in widget.cards.values())
     finally:
         root.destroy()
+
+
+def test_long_details_grow_and_shrink_with_card_width(tmp_path: Path) -> None:
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get("WIDGET_REQUIRE_DISPLAY") == "1":
+            pytest.fail("No se pudo abrir la pantalla virtual del CI")
+        pytest.skip("Tk no dispone de un escritorio para la prueba gráfica")
+    try:
+        root.tk.call("tk", "scaling", 96 / 72)
+        widget = Widget(root, tmp_path / "snapshot.json", tmp_path / "settings.json")
+        widget.preferences.width = 340
+        result = "Resultado de la comprobación: " + ("certificación extensa de prueba " * 3)
+        widget.snapshot = DeviceSnapshot(
+            generated_at=datetime.now(UTC),
+            platforms=[
+                PlatformSnapshot(
+                    platform_id="codex",
+                    display_name="OpenAI Codex",
+                    status=AgentState.COMPLETED,
+                    task=TaskInfo(status=AgentState.COMPLETED, last_result=result, pending=result),
+                )
+            ],
+        )
+        widget.draw()
+        widget.toggle_card("codex")
+        root.update()
+        fields = {key.cget("text"): value for _, key, value in widget.cards["codex"].detail_fields}
+        narrow = {
+            name: fields[name].winfo_reqheight() for name in ("Último resultado", "Pendiente")
+        }
+        # A forced line count crops the rendered text rather than giving it more height.
+        assert all(int(fields[name].cget("height")) == 0 for name in narrow)
+        assert all(fields[name].winfo_height() >= height for name, height in narrow.items())
+
+        widget.preferences.width = 540
+        widget._queue_layout()
+        root.update()
+        assert all(fields[name].winfo_reqheight() < height for name, height in narrow.items())
+        widget.preferences.width = 340
+        widget._queue_layout()
+        root.update()
+        assert all(fields[name].winfo_reqheight() == height for name, height in narrow.items())
+    finally:
+        root.destroy()

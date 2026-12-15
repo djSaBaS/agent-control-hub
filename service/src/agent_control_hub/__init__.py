@@ -1,2 +1,2 @@
 # Expone la versión pública del paquete.
-__version__ = "0.2.0.dev4"
+__version__ = "0.2.0.dev5"

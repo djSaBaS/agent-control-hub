@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-Vista previa del servicio: **0.2.0.dev4**. Sin publicación estable.
+Vista previa del servicio: **0.2.0.dev5**. Sin publicación estable.
+
+- Widget: las filas de detalle ajustan su altura al texto y al ancho disponible,
+  sin cortar las líneas del resultado, la actividad ni el pendiente.
 
 - Widget: al contraer todos los detalles, el scroll vuelve arriba al instante.
   La barra lateral no cambia el ancho de las tarjetas al aparecer o desaparecer.

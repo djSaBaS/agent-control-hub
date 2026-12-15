@@ -365,7 +365,7 @@ class AgentCard(tk.Canvas):
                 key_label.configure(wraplength=self.metrics.px(92))
                 key_label.grid(row=0, column=0, sticky="nw", padx=(0, self.metrics.px(6)))
                 field = label(row)
-                field.configure(wraplength=max(80, self.width - self.metrics.px(131)))
+                field.configure(anchor="nw", wraplength=max(80, self.width - self.metrics.px(131)))
                 field.grid(row=0, column=1, sticky="ew")
                 self.detail_fields.append((row, key_label, field))
             row, key_label, field = self.detail_fields[index]
@@ -373,11 +373,10 @@ class AgentCard(tk.Canvas):
                 key_label.configure(text=key)
             if field.cget("text") != value:
                 field.configure(text=value)
-            # Bound the summary to two rendered lines across sizes.
-            height = 2 if key in {"Actividad", "Último resultado", "Pendiente"} else 0
+            # Let Tk size the row from the wrapped text at the current width and DPI.
             fg = s.YELLOW if key in {"Aviso", "Pendiente"} else s.TEXT
-            if int(field.cget("height")) != height or field.cget("fg") != fg:
-                field.configure(height=height, fg=fg)
+            if field.cget("fg") != fg:
+                field.configure(fg=fg)
             if not row.winfo_manager():
                 row.pack(fill="x", pady=(0, self.metrics.px(4)))
         for row, _, _ in self.detail_fields[len(model.details) :]:
