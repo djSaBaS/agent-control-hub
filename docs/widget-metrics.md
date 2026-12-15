@@ -18,7 +18,8 @@ mientras la fuente siga devolviendo una lectura vigente.
 
 - La cuota disponible y el contexto ocupado son barras independientes. El reinicio
   se muestra junto a su ventana; la hora de actualización está en su tooltip.
-- En **Ver detalles**, una tarea activa muestra actividad; una parada muestra
+- En **Ver detalles**, una tarea activa muestra el primer párrafo del último avance
+  comunicado (hasta 118 caracteres), o «En curso» si todavía no lo hay. Una parada muestra
   resumen y pendiente. Las filas se adaptan al ancho de cada tarjeta sin recortar
   las líneas del resumen. **Ver resultado** abre la última respuesta final de Codex
   que la fuente haya publicado, con Markdown básico y copia por acción explícita.

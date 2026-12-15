@@ -212,8 +212,40 @@ def _reset_warning(platform: PlatformSnapshot, now: datetime) -> str:
     return "Cuota agotada\nReinicio no disponible"
 
 
+# Command traces and machine receipts are not editorial summaries.
+_TECHNICAL_ACTIVITY = re.compile(
+    r"^(?:SABAS_SECURITY_(?:VERDICT|FINGERPRINT)\s*:|"
+    r"(?:const |await tools\.|tools\.)|"
+    r"ejecutando (?:herramienta|comando|exec(?:_command)?|mcp__\w*)\b)",
+    re.IGNORECASE,
+)
+
+
+def narrative_excerpt(value: str | None) -> str:
+    """Use the first substantive paragraph, not a header, code fence or receipt."""
+
+    lines: list[str] = []
+    fenced = False
+    for line in clean_text(value).splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or stripped.startswith("#") or _TECHNICAL_ACTIVITY.match(stripped):
+            continue
+        if not stripped:
+            if lines:
+                break
+            continue
+        lines.append(stripped)
+    return preview(" ".join(lines), 118)
+
+
 def _details(
-    platform: PlatformSnapshot, now: datetime, final: str | None = None
+    platform: PlatformSnapshot,
+    now: datetime,
+    final: str | None = None,
+    private: DesktopTaskDetails | None = None,
 ) -> tuple[tuple[str, str], ...]:
     task = platform.task
     state = task.status if task else platform.status
@@ -228,14 +260,11 @@ def _details(
         fields.append(("Aviso", platform.status_message))
     if task:
         if state is AgentState.WORKING:
-            # When the latest event is a tool call, use its safe category, not raw arguments.
-            latest = next(iter(platform.recent_activity), None)
-            activity = latest.label if latest and latest.activity_type == "tool" else task.activity
-            if activity and re.match(r"^(?:const |await tools\.|tools\.)", activity):
-                activity = "Ejecutando una herramienta"
-            fields.append(("Actividad", activity))
+            # Technical events never replace the latest update addressed to the user.
+            progress = private.progress if private is not None else task.activity
+            fields.append(("Actividad", narrative_excerpt(progress) or "En curso"))
         else:
-            fields.append(("Último resultado", final or task.last_result))
+            fields.append(("Último resultado", narrative_excerpt(final or task.last_result)))
             if task.pending and task.pending != platform.status_message:
                 fields.append(("Pendiente", task.pending))
     if platform.platform_id in {"claude", "qwen-code"} and not warning and platform.status_message:
@@ -347,7 +376,9 @@ def make_dashboard(
             if show_statusline_cards and key not in hidden_agents
         )
         return Dashboard(
-            placeholders, "Sin captura", worker_error or "Esperando datos del servicio…"
+            placeholders,
+            "No disponible" if worker_error else "Iniciando",
+            worker_error or "Esperando datos del servicio…",
         )
     generated = snapshot.generated_at
     age = (now - generated.astimezone(UTC)).total_seconds()
@@ -411,7 +442,7 @@ def make_dashboard(
             if has_final
             else "Resumen disponible. La fuente no entregó la respuesta íntegra."
         )
-        details = _details(platform, now, result if has_final else None)
+        details = _details(platform, now, result if has_final else None, private)
         error = platform.status == AgentState.ERROR
         if error and not warning_text:
             warning_text = preview(platform.status_message, 118) or "El agente informó de un error."

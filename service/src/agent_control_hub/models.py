@@ -184,6 +184,7 @@ class DesktopTaskDetails(BaseModel):
     model_config = ConfigDict(extra="forbid")
     result: str | None = Field(default=None, max_length=16000)
     result_truncated: bool = False
+    progress: str | None = Field(default=None, max_length=500)
     workdir: str | None = Field(default=None, max_length=512)
 
 

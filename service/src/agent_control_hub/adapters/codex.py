@@ -431,6 +431,8 @@ def _consume_session_meta(
     if project is not None:
         state.project_name, state.cwd_alias = project
     cwd = _optional_text(payload.get("cwd"), 513)
+    if state.desktop_enabled and state.desktop_task is None:
+        state.desktop_task = DesktopTaskDetails()
     if (
         state.desktop_enabled
         and cwd
@@ -474,7 +476,25 @@ def _consume_task_started(
     state.blocked_message = None
     state.error_message = None
     state.pending_tools.clear()
+    if state.desktop_task:
+        state.desktop_task.progress = None
     _add_activity(state, "task", "Tarea iniciada", AgentState.WORKING, timestamp)
+
+
+def _capture_desktop_progress(state: _SessionAccumulator, raw: object) -> None:
+    if not state.desktop_enabled or is_internal_task_text(raw):
+        return
+    progress = _sanitize_text(raw, 500, multiline=True)
+    if not progress:
+        return
+    if not any(
+        line.strip() and not line.lstrip().startswith(("SABAS_SECURITY_", "```"))
+        for line in progress.splitlines()
+    ):
+        return
+    task = state.desktop_task or DesktopTaskDetails()
+    task.progress = progress
+    state.desktop_task = task
 
 
 def _capture_desktop_final(state: _SessionAccumulator, raw: object) -> None:
@@ -485,6 +505,7 @@ def _capture_desktop_final(state: _SessionAccumulator, raw: object) -> None:
         task = state.desktop_task or DesktopTaskDetails()
         task.result_truncated = len(final) > 16000
         task.result = final[:16000]
+        task.progress = final[:500]
         state.desktop_task = task
 
 
@@ -587,6 +608,10 @@ def _consume_event_message(
         return
     if event_type == "agent_message":
         raw_message = payload.get("message")
+        if payload.get("phase") == "final_answer":
+            _capture_desktop_final(state, raw_message)
+        else:
+            _capture_desktop_progress(state, raw_message)
         message = _sanitize_text(raw_message, 180)
         objective = _sanitize_text(extract_objective_block(raw_message), 500)
         result = _sanitize_text(extract_result_from_message(raw_message), 220)
@@ -703,8 +728,12 @@ def _consume_response_item(
     item_type = payload.get("type")
     if item_type == "message":
         role = payload.get("role")
-        if role == "assistant" and payload.get("phase") == "final_answer":
-            _capture_desktop_final(state, raw_message_text(payload))
+        if role == "assistant":
+            phase = payload.get("phase")
+            if phase == "final_answer":
+                _capture_desktop_final(state, raw_message_text(payload))
+            elif phase == "commentary":
+                _capture_desktop_progress(state, raw_message_text(payload))
         if role == "user":
             raw_message = raw_message_text(payload)
             objective = _sanitize_text(extract_objective_block(raw_message), 500)

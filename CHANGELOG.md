@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-Vista previa del servicio: **0.2.0.dev5**. Sin publicación estable.
+Vista previa del servicio: **0.2.0.dev6**. Sin publicación estable.
+
+- Widget: al arrancar se muestra «Iniciando». Actividad usa un extracto del
+  avance de Codex en lenguaje natural; los comandos y recibos técnicos no
+  desplazan el resumen. El detalle técnico continúa en «Último log».
 
 - Widget: las filas de detalle ajustan su altura al texto y al ancho disponible,
   sin cortar las líneas del resultado, la actividad ni el pendiente.

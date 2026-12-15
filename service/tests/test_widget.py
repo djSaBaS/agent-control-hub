@@ -211,9 +211,19 @@ def test_work_summary_and_technical_log_stay_separate() -> None:
     ]
     p.usage = UsageBreakdown(context_used_percent_estimated=37)
     d = make_dashboard(
-        snapshot, NOW, codex_detail=DesktopTaskDetails(result="# Respuesta\nFinal", workdir="/test")
+        snapshot,
+        NOW,
+        codex_detail=DesktopTaskDetails(
+            result="# Respuesta\nFinal",
+            progress="Los datos de ejemplo están listos. Queda validar la descarga.\n\n"
+            "Después revisamos el formato.\nSABAS_SECURITY_VERDICT: PASS",
+            workdir="/test",
+        ),
     ).cards[0]
-    assert dict(d.details) == {"Proyecto": "demo", "Actividad": "Ejecutando comando"}
+    assert dict(d.details) == {
+        "Proyecto": "demo",
+        "Actividad": "Los datos de ejemplo están listos. Queda validar la descarga.",
+    }
     assert d.result == "# Respuesta\nFinal" and d.result_note == ""
     assert "exec_command" in d.log and "salida 0" in d.log and "/test" in d.log
     assert "No debe salir" not in d.log
@@ -224,3 +234,23 @@ def test_work_summary_and_technical_log_stay_separate() -> None:
     assert dict(d.details).get("Pendiente") == "Pendiente anterior"
     assert "Actividad" not in dict(d.details)
     assert "Resumen disponible" in d.result_note
+
+
+def test_startup_is_not_a_failure_and_a_tool_trace_is_not_a_progress_update() -> None:
+    assert make_dashboard(None, NOW).title == "Iniciando"
+    assert make_dashboard(None, NOW, worker_error="Servicio detenido").title == "No disponible"
+    snapshot = sample()
+    p = snapshot.platforms[0]
+    p.task = TaskInfo(status=AgentState.WORKING, activity="Ejecutando herramienta: exec_command")
+    assert dict(make_dashboard(snapshot, NOW).cards[0].details)["Actividad"] == "En curso"
+
+
+def test_summary_hides_machine_receipts_and_keeps_first_readable_paragraph() -> None:
+    from agent_control_hub.widget_view import narrative_excerpt
+
+    assert narrative_excerpt("SABAS_SECURITY_VERDICT: PASS\nSABAS_SECURITY_FINGERPRINT: demo") == ""
+    assert narrative_excerpt("# Estado\n\nFalta revisar la descarga.\n\nOtro párrafo.") == (
+        "Falta revisar la descarga."
+    )
+    short = narrative_excerpt("dato " * 90)
+    assert len(short) <= 118 and short.endswith("…")

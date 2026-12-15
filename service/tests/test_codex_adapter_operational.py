@@ -226,3 +226,50 @@ def test_desktop_result_is_bounded_and_excluded_from_the_normal_snapshot(tmp_pat
     assert capture.codex.workdir == r"C:\synthetic\project"
     assert capture.codex.result == reply.replace("synthetic_secret", "[secreto]")
     assert not capture.codex.result_truncated
+
+
+def test_desktop_progress_survives_tool_calls_but_not_starting_another_turn(tmp_path: Path) -> None:
+    rollout = tmp_path / "rollout-progress.jsonl"
+    commentary = "Preparé los datos de prueba.\n\nFalta descargar el informe."
+    events = [
+        _line("2026-12-15T10:00:00Z", "session_meta", {"id": "test"}),
+        _line("2026-12-15T10:00:01Z", "event_msg", {"type": "task_started"}),
+        _line(
+            "2026-12-15T10:00:02Z",
+            "response_item",
+            {
+                "type": "message",
+                "role": "assistant",
+                "phase": "commentary",
+                "content": [{"type": "output_text", "text": commentary}],
+            },
+        ),
+        _line(
+            "2026-12-15T10:00:03Z",
+            "response_item",
+            {
+                "type": "function_call",
+                "name": "exec_command",
+                "call_id": "test",
+                "arguments": '{"command":"git status"}',
+            },
+        ),
+    ]
+    events.append(
+        _line(
+            "2026-12-15T10:00:03Z",
+            "event_msg",
+            {"type": "agent_message", "message": "SABAS_SECURITY_VERDICT: PASS"},
+        )
+    )
+    rollout.write_text("\n".join(events) + "\n", encoding="utf-8")
+    adapter = CodexAdapter(sessions_dir=tmp_path, executable="absent", desktop_enabled=True)
+    observed = asyncio.run(adapter.collect())
+    assert observed._desktop_task and observed._desktop_task.progress == commentary
+    assert "Falta descargar el informe" not in observed.model_dump_json()
+    assert '"progress"' not in observed.model_dump_json()
+    assert all(item.summary != commentary for item in observed.recent_activity)
+    with rollout.open("a", encoding="utf-8") as file:
+        file.write(_line("2026-12-15T10:00:04Z", "event_msg", {"type": "task_started"}) + "\n")
+    restarted = asyncio.run(adapter.collect())
+    assert restarted._desktop_task and restarted._desktop_task.progress is None
