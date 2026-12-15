@@ -38,3 +38,16 @@ def test_widget_quiet_mode_never_prints_snapshot(
     assert main(args) == 0
     assert json.loads(output_path.read_text(encoding="utf-8"))["type"] == "snapshot"
     assert capsys.readouterr().out == ""
+
+
+def test_widget_output_is_private_and_cannot_be_combined_with_public_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "private.json"
+    call = ["--once", "--mock", "--quiet", "--widget-output", str(path)]
+    assert main(build_parser().parse_args(call)) == 0
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["snapshot"]["type"] == "snapshot"
+    assert payload["codex"] is None and capsys.readouterr().out == ""
+    with pytest.raises(ValueError, match="privada"):
+        main(build_parser().parse_args([*call, "--output", str(tmp_path / "public.json")]))

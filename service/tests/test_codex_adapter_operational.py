@@ -181,3 +181,48 @@ def test_platform_remains_compatible_without_new_optional_fields(tmp_path: Path)
     assert payload["session"] is None
     assert payload["project"] is None
     assert payload["active_agents"] == 0
+
+
+def test_desktop_result_is_bounded_and_excluded_from_the_normal_snapshot(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from agent_control_hub.models import DeviceSnapshot
+    from agent_control_hub.protocol import encode_snapshot
+    from agent_control_hub.widget_capture import WidgetCapture
+
+    rollout = tmp_path / "rollout-private.jsonl"
+    reply = "# Resultado\n\n```sql\nSELECT 1;\n```\n\nAuthorization: Bearer synthetic_secret"
+    rollout.write_text(
+        "\n".join(
+            [
+                _line(
+                    "2026-12-15T10:00:00Z",
+                    "session_meta",
+                    {"id": "test", "cwd": r"C:\synthetic\project"},
+                ),
+                _line("2026-12-15T10:00:01Z", "turn_context", {"model": "gpt-test"}),
+                _line(
+                    "2026-12-15T10:00:02Z",
+                    "event_msg",
+                    {"type": "task_complete", "last_agent_message": reply},
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ordinary = asyncio.run(CodexAdapter(sessions_dir=tmp_path, executable="absent").collect())
+    local = asyncio.run(
+        CodexAdapter(sessions_dir=tmp_path, executable="absent", desktop_enabled=True).collect()
+    )
+    assert ordinary._desktop_task is None
+    assert local.session and local.session.model_name == "gpt-test"
+    body = DeviceSnapshot(generated_at=datetime.now(UTC), platforms=[local])
+    encoded = encode_snapshot(body)
+    assert b"desktop_task" not in encoded and b"synthetic_secret" not in encoded
+    assert b"private" not in encoded  # The desktop envelope is separate from the protocol.
+    capture = WidgetCapture.model_validate_json(WidgetCapture.from_snapshot(body).model_dump_json())
+    assert capture.codex is not None
+    assert capture.codex.workdir == r"C:\synthetic\project"
+    assert capture.codex.result == reply.replace("synthetic_secret", "[secreto]")
+    assert not capture.codex.result_truncated

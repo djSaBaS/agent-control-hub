@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-Vista previa del servicio: **0.2.0.dev3**. Sin publicación estable.
+Vista previa del servicio: **0.2.0.dev4**. Sin publicación estable.
+
+- Widget: al contraer todos los detalles, el scroll vuelve arriba al instante.
+  La barra lateral no cambia el ancho de las tarjetas al aparecer o desaparecer.
+- Widget: la tarjeta separa cuota y contexto de la tarea. Resultado y log tienen
+  lectores independientes. La respuesta final de Codex queda en una captura
+  temporal privada del lanzador, nunca en el snapshot web ni en USB.
+- Widget: muestra la versión en Ajustes y carga el código del ZIP desde el que
+  se abre, aunque el entorno Python tenga registrada otra copia.
 
 - Widget: porcentajes alineados, reinicio de cuota en su propia línea y detalles
   que se actualizan sin reconstruir las filas. El icono solo pulsa por avisos nuevos.

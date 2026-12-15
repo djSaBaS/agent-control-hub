@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tkinter as tk
 from collections.abc import Callable
 from typing import Any
@@ -159,8 +160,14 @@ class QuotaBar(tk.Frame):
         self.track = tk.Canvas(self, height=height, width=1, bd=0, bg=s.CARD, highlightthickness=0)
         self.track.grid(row=0, column=1, sticky="ew", padx=metrics.px(8))
         self.amount = label(self, bold=True)
-        self.amount.configure(anchor="e", width=8)
-        self.amount.grid(row=0, column=2, sticky="e")
+        self.amount.configure(anchor="e", width=6)
+        self.amount.grid(row=0, column=3, sticky="e")
+        self.reset = label(self, fg=s.YELLOW, size=8)
+        self.grid_columnconfigure(2, minsize=metrics.px(106))
+        self.reset.grid(row=0, column=2, sticky="e")
+        self.help = Tooltip(self, "")
+        self.track_help = Tooltip(self.track, "")
+        self.reset_help = Tooltip(self.amount, "")
         self.rail = self.track.create_rectangle(0, 0, 1, height, fill=s.TRACK, width=0)
         self.fill = self.track.create_rectangle(0, 0, 0, height, width=0, state="hidden")
         self.track.bind("<Configure>", lambda _event: self._paint())
@@ -170,12 +177,22 @@ class QuotaBar(tk.Frame):
             self.value = value
             self.title.configure(text=value.label)
             self.amount.configure(text=value.amount, fg=value.color)
+            self.reset.configure(text=f"Reinicia {value.reset}" if value.reset else "")
+            hint = (
+                f"{value.updated}. Es contexto, no cuota."
+                if value.is_context
+                else f"Cuota actualizada: {value.updated}"
+                if value.updated
+                else value.label
+            )
+            self.help.text = self.track_help.text = self.reset_help.text = hint
             self._paint()
 
     def _paint(self) -> None:
         if self.value is None:
             return
-        w, h = self.track.winfo_width(), self.metrics.px(5)
+        w = self.track.winfo_width()
+        h = self.metrics.px(3 if self.value.is_context else 5)
         self.track.coords(self.rail, 0, 0, w, h)
         fill = max(1, round(w * self.value.percent / 100))
         self.track.coords(self.fill, 0, 0, fill, h)
@@ -184,14 +201,41 @@ class QuotaBar(tk.Frame):
         )
 
 
-def show_result(parent: tk.Misc, value: str, metrics: Metrics) -> None:
+def show_result(
+    parent: tk.Misc,
+    value: str,
+    metrics: Metrics,
+    *,
+    title: str = "Último resultado",
+    note: str = "",
+    formatted: bool = True,
+) -> None:
     """Muestra el resultado conservado por el snapshot, no el historial privado."""
 
     popup = tk.Toplevel(parent)
-    popup.title("Último resultado disponible")
+    popup.title(title)
     popup.configure(bg=s.BG)
     popup.geometry(f"{min(metrics.px(500), popup.winfo_screenwidth())}x{metrics.px(290)}")
     popup.bind("<Escape>", lambda _event: popup.destroy())
+    actions = tk.Frame(popup, bg=s.BG, padx=metrics.px(12), pady=metrics.px(6))
+    actions.pack(side="bottom", fill="x")
+
+    def copy(text: str) -> None:
+        popup.clipboard_clear()
+        popup.clipboard_append(text)
+
+    button(actions, "Copiar texto", lambda: copy(value), "Copiar el contenido disponible").pack(
+        side="left"
+    )
+    if formatted and (block := re.search(r"```[^\n]*\n([\s\S]*?)\n```", value)):
+        button(
+            actions, "Copiar código", lambda: copy(block.group(1)), "Copiar el primer bloque"
+        ).pack(side="left", padx=metrics.px(5))
+    button(actions, "Cerrar", popup.destroy, "Cerrar la lectura").pack(side="right")
+    if note:
+        message = label(popup, text=note, bg=s.BG, fg=s.MUTED, size=8)
+        message.configure(wraplength=metrics.px(410))
+        message.pack(anchor="w", padx=metrics.px(12), pady=(metrics.px(8), 0))
     box = tk.Frame(popup, bg=s.BG, padx=metrics.px(12), pady=metrics.px(12))
     box.pack(fill="both", expand=True)
     view = tk.Text(
@@ -213,7 +257,7 @@ def show_result(parent: tk.Misc, value: str, metrics: Metrics) -> None:
     view.tag_configure("bold", font=(s.FONT, 10, "bold"))
     view.tag_configure("italics", font=(s.FONT, 10, "italic"))
     view.tag_configure("code", font=("Consolas", 10), foreground=s.BLUE)
-    for text, role in markdown_spans(value):
+    for text, role in markdown_spans(value) if formatted else ((value, "code"),):
         view.insert("end", text, role)
     view.configure(state="disabled")
     view.focus_set()
@@ -258,15 +302,20 @@ class AgentCard(tk.Canvas):
         self.quota_area = tk.Frame(self.inner, bg=s.CARD)
         self.quota_area.pack(fill="x", pady=(metrics.px(5), 0))
         self.quota_message = label(self.quota_area, fg=s.MUTED)
-        self.bars = [QuotaBar(self.quota_area, metrics) for _ in range(2)]
+        self.bars = [QuotaBar(self.quota_area, metrics) for _ in range(3)]
         self.warning = label(self.inner, fg=s.YELLOW, bold=True)
         self.details = tk.Frame(self.inner, bg=s.CARD)
         tk.Frame(self.details, height=1, bg=s.BORDER).pack(fill="x", pady=(0, self.metrics.px(7)))
         self.detail_rows = tk.Frame(self.details, bg=s.CARD)
         self.detail_rows.pack(fill="x")
         self.detail_fields: list[tuple[tk.Frame, tk.Label, tk.Label]] = []
+        self.actions = tk.Frame(self.details, bg=s.CARD)
+        self.actions.pack(fill="x", pady=(metrics.px(5), 0))
         self.result_button = button(
-            self.details, "Ver resultado", self._show_result, "Abrir el último resultado disponible"
+            self.actions, "Ver resultado", self._show_result, "Abrir la última respuesta disponible"
+        )
+        self.log_button = button(
+            self.actions, "Último log", self._show_log, "Abrir la actividad técnica reciente"
         )
 
     def _size(self, _event: tk.Event[Any] | None = None) -> None:
@@ -324,19 +373,29 @@ class AgentCard(tk.Canvas):
                 key_label.configure(text=key)
             if field.cget("text") != value:
                 field.configure(text=value)
+            # Bound the summary to two rendered lines across sizes.
+            height = 2 if key in {"Actividad", "Último resultado", "Pendiente"} else 0
+            fg = s.YELLOW if key in {"Aviso", "Pendiente"} else s.TEXT
+            if int(field.cget("height")) != height or field.cget("fg") != fg:
+                field.configure(height=height, fg=fg)
             if not row.winfo_manager():
                 row.pack(fill="x", pady=(0, self.metrics.px(4)))
         for row, _, _ in self.detail_fields[len(model.details) :]:
             if row.winfo_manager():
                 row.pack_forget()
-        if model.result and not self.result_button.winfo_manager():
-            self.result_button.pack(anchor="w", pady=(5, 0))
-        elif not model.result and self.result_button.winfo_manager():
-            self.result_button.pack_forget()
+        for control, content in ((self.result_button, model.result), (self.log_button, model.log)):
+            if content and not control.winfo_manager():
+                control.pack(side="left", padx=(0, self.metrics.px(6)))
+            elif not content and control.winfo_manager():
+                control.pack_forget()
 
     def _show_result(self) -> None:
         if self.model and self.model.result:
-            show_result(self, self.model.result, self.metrics)
+            show_result(self, self.model.result, self.metrics, note=self.model.result_note)
+
+    def _show_log(self) -> None:
+        if self.model and self.model.log:
+            show_result(self, self.model.log, self.metrics, title="Último log", formatted=False)
 
     def apply(self, model: CardView, expanded: bool, show_status: bool) -> None:
         old = self.model
@@ -359,7 +418,11 @@ class AgentCard(tk.Canvas):
         status_text = model.status if show_status else ""
         if self.state.cget("text") != status_text or self.state.cget("fg") != model.status_color:
             self.state.configure(text=status_text, fg=model.status_color)
-        visible = model.quotas if model.present is not False else ()
+        visible = (
+            model.quotas + ((model.context,) if model.context else ())
+            if model.present is not False
+            else ()
+        )
         if model.present is not False:
             if not self.quota_area.winfo_manager():
                 self.quota_area.pack(fill="x", pady=(self.metrics.px(5), 0), after=self.head)
@@ -380,8 +443,14 @@ class AgentCard(tk.Canvas):
             elif bar.winfo_manager():
                 bar.pack_forget()
         if model.warning:
-            if old is None or old.warning != model.warning:
-                self.warning.configure(text=model.warning)
+            warning = model.warning
+            if model.severity == 2 and any(quota.reset for quota in visible):
+                warning = warning.split("\n", 1)[0]
+            if (
+                self.warning.cget("text") != warning
+                or self.warning.cget("fg") != model.warning_color
+            ):
+                self.warning.configure(text=warning, fg=model.warning_color)
             if not self.warning.winfo_manager():
                 if self.details.winfo_manager():
                     self.warning.pack(fill="x", pady=(self.metrics.px(7), 0), before=self.details)
@@ -390,7 +459,8 @@ class AgentCard(tk.Canvas):
         elif self.warning.winfo_manager():
             self.warning.pack_forget()
         if expanded:
-            self._render_details(model)
+            if old != model or not self.details.winfo_manager():
+                self._render_details(model)
             if not self.details.winfo_manager():
                 self.details.pack(fill="x", pady=(self.metrics.px(8), 0))
         elif self.details.winfo_manager():

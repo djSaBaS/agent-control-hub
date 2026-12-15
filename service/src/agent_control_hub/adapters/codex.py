@@ -11,7 +11,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final
 
 from agent_control_hub.adapters.base import PlatformAdapter
@@ -32,6 +32,7 @@ from agent_control_hub.codex_rate_limit_probe import CodexRateLimitProbe
 from agent_control_hub.models import (
     ActivityItem,
     AgentState,
+    DesktopTaskDetails,
     PlatformSnapshot,
     ProjectInfo,
     RateLimitsSnapshot,
@@ -68,6 +69,9 @@ class _SessionAccumulator:
     """Estado acumulado y acotado de un archivo JSONL de sesión."""
 
     source_reference: str
+    desktop_enabled: bool = False
+    desktop_task: DesktopTaskDetails | None = None
+    model_name: str | None = None
     session_id: str | None = None
     session_started_at: datetime | None = None
     originator: str | None = None
@@ -171,7 +175,9 @@ def _optional_text(value: object, max_length: int) -> str | None:
     return normalized[:max_length]
 
 
-def _sanitize_text(value: object, max_length: int = _MAX_VISIBLE_TEXT) -> str | None:
+def _sanitize_text(
+    value: object, max_length: int = _MAX_VISIBLE_TEXT, *, multiline: bool = False
+) -> str | None:
     """Elimina datos sensibles y limita mensajes destinados a interfaces."""
 
     if not isinstance(value, str):
@@ -200,7 +206,15 @@ def _sanitize_text(value: object, max_length: int = _MAX_VISIBLE_TEXT) -> str | 
         r"\1=[secreto]",
         sanitized,
     )
-    sanitized = re.sub(r"\s+", " ", sanitized).strip()
+    # Apply credential masks to both compact snapshots and the private reader.
+    sanitized = re.sub(
+        r"(?is)-----BEGIN [^-]+PRIVATE KEY-----.*?(?:-----END [^-]+PRIVATE KEY-----|\Z)",
+        "[secreto]",
+        sanitized,
+    )
+    sanitized = re.sub(r"(?i)\bBearer[ \t]+[^\s]+", "Bearer [secreto]", sanitized)
+    sanitized = re.sub(r"\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", "[secreto]", sanitized)
+    sanitized = sanitized.strip() if multiline else re.sub(r"\s+", " ", sanitized).strip()
     if not sanitized:
         return None
     if len(sanitized) <= max_length:
@@ -408,11 +422,23 @@ def _consume_session_meta(
     state.source = _optional_text(payload.get("source"), 80)
     state.cli_version = _optional_text(payload.get("cli_version"), 40)
     state.model_provider = _optional_text(payload.get("model_provider"), 80)
+    model = _optional_text(payload.get("model"), 161)
+    if model and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,159}", model):
+        state.model_name = model
     conversation_name = _sanitize_text(extract_conversation_title(payload), 120)
     if conversation_name is not None:
         state.conversation_name = conversation_name
     if project is not None:
         state.project_name, state.cwd_alias = project
+    cwd = _optional_text(payload.get("cwd"), 513)
+    if (
+        state.desktop_enabled
+        and cwd
+        and len(cwd) <= 512
+        and not any(ord(ch) < 32 for ch in cwd)
+        and (PureWindowsPath(cwd).is_absolute() or PurePosixPath(cwd).is_absolute())
+    ):
+        state.desktop_task = DesktopTaskDetails(workdir=cwd)
 
 
 def _consume_token_count(
@@ -451,6 +477,17 @@ def _consume_task_started(
     _add_activity(state, "task", "Tarea iniciada", AgentState.WORKING, timestamp)
 
 
+def _capture_desktop_final(state: _SessionAccumulator, raw: object) -> None:
+    if not state.desktop_enabled or is_internal_task_text(raw):
+        return
+    # Call only on explicit final answers, never on a prompt, commentary or tool output.
+    if final := _sanitize_text(raw, 16001, multiline=True):
+        task = state.desktop_task or DesktopTaskDetails()
+        task.result_truncated = len(final) > 16000
+        task.result = final[:16000]
+        state.desktop_task = task
+
+
 def _consume_task_complete(
     state: _SessionAccumulator,
     payload: dict[str, object],
@@ -476,6 +513,7 @@ def _consume_task_complete(
     state.task_active = False
     state.pending_tools.clear()
     if error is None:
+        _capture_desktop_final(state, raw_last_message)
         state.task_completed = True
         state.error_message = None
         if state.last_result is None and is_meaningful_result(last_message):
@@ -618,10 +656,13 @@ def _consume_tool_call(
     state.task_active = True
     state.task_completed = False
     state.error_message = None
+    label = _tool_label(name)
+    if re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.:-]{0,59}", name) and state.desktop_enabled:
+        label = f"{label}: {name}"
     _add_activity(
         state,
         "tool",
-        _tool_label(name),
+        label,
         AgentState.WORKING,
         timestamp,
         _tool_summary(payload),
@@ -642,8 +683,8 @@ def _consume_tool_output(
     failed = _output_failed(output_text)
     status = AgentState.ERROR if failed else AgentState.COMPLETED
     label = "Herramienta con error" if failed else "Herramienta completada"
-    if name != "herramienta":
-        label = f"{label}: {name[:60]}"
+    if name != "herramienta" and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.:-]{0,59}", name):
+        label = f"{label}: {name}"
     summary = _output_summary(output)
     if not failed and is_meaningful_result(summary):
         state.last_result = summary
@@ -662,6 +703,8 @@ def _consume_response_item(
     item_type = payload.get("type")
     if item_type == "message":
         role = payload.get("role")
+        if role == "assistant" and payload.get("phase") == "final_answer":
+            _capture_desktop_final(state, raw_message_text(payload))
         if role == "user":
             raw_message = raw_message_text(payload)
             objective = _sanitize_text(extract_objective_block(raw_message), 500)
@@ -709,6 +752,11 @@ def _consume_record(state: _SessionAccumulator, raw_line: bytes) -> None:
     if payload is None:
         return
     record_type = record.get("type")
+    if record_type == "turn_context":
+        model = _optional_text(payload.get("model"), 161)
+        if model and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,159}", model):
+            state.model_name = model
+        return
     if record_type == "session_meta":
         _consume_session_meta(state, payload, timestamp)
         return
@@ -719,7 +767,9 @@ def _consume_record(state: _SessionAccumulator, raw_line: bytes) -> None:
         _consume_response_item(state, payload, timestamp)
 
 
-def _new_cursor(path: Path, sessions_dir: Path, stat_result: os.stat_result) -> _FileCursor:
+def _new_cursor(
+    path: Path, sessions_dir: Path, stat_result: os.stat_result, desktop_enabled: bool
+) -> _FileCursor:
     """Crea un cursor vacío para un archivo nuevo o rotado."""
 
     file_id = stat_result.st_ino
@@ -731,7 +781,9 @@ def _new_cursor(path: Path, sessions_dir: Path, stat_result: os.stat_result) -> 
         size_bytes=size_bytes,
         offset=0,
         remainder=b"",
-        state=_SessionAccumulator(source_reference=_source_reference(path, sessions_dir)),
+        state=_SessionAccumulator(
+            source_reference=_source_reference(path, sessions_dir), desktop_enabled=desktop_enabled
+        ),
     )
 
 
@@ -776,6 +828,7 @@ def _read_incremental(path: Path, cursor: _FileCursor, stat_result: os.stat_resu
 def _refresh_file_cache(
     sessions_dir: Path,
     file_cache: dict[Path, _FileCursor],
+    desktop_enabled: bool = False,
 ) -> None:
     """Actualiza cursores, reinicia archivos rotados y elimina entradas borradas."""
 
@@ -792,7 +845,7 @@ def _refresh_file_cache(
             continue
         cursor = file_cache.get(path)
         if cursor is None or _requires_reset(cursor, stat_result):
-            cursor = _new_cursor(path, sessions_dir, stat_result)
+            cursor = _new_cursor(path, sessions_dir, stat_result, desktop_enabled)
         if int(stat_result.st_size) > cursor.offset:
             try:
                 _read_incremental(path, cursor, stat_result)
@@ -1027,6 +1080,7 @@ def _build_session(state: _SessionAccumulator) -> SessionInfo | None:
         source=state.source,
         cli_version=state.cli_version,
         model_provider=state.model_provider,
+        model_name=state.model_name,
     )
 
 
@@ -1093,6 +1147,7 @@ class CodexAdapter(PlatformAdapter):
         executable: str = "codex",
         rate_limit_probe: Callable[[], dict[str, object] | None] | None = None,
         rate_limit_probe_interval_seconds: float = 60.0,
+        desktop_enabled: bool = False,
     ) -> None:
         """Configura sesiones, ejecutable y lectura oficial cacheada de cuotas."""
 
@@ -1102,6 +1157,7 @@ class CodexAdapter(PlatformAdapter):
         self._executable = executable
         # Mantiene cursores incrementales por archivo JSONL.
         self._file_cache: dict[Path, _FileCursor] = {}
+        self._desktop_enabled = desktop_enabled
         # Utiliza la sonda oficial o el doble proporcionado por las pruebas.
         self._rate_limit_probe = rate_limit_probe or CodexRateLimitProbe(executable).read
         # Limita la frecuencia sin impedir un intervalo cero en pruebas.
@@ -1174,7 +1230,7 @@ class CodexAdapter(PlatformAdapter):
                 status_reason="session_source_unavailable",
                 status_message="No se encuentra la carpeta local de sesiones de Codex.",
             )
-        _refresh_file_cache(self._sessions_dir, self._file_cache)
+        _refresh_file_cache(self._sessions_dir, self._file_cache, self._desktop_enabled)
         active_state = _latest_active_state(self._file_cache)
         if active_state is None:
             return PlatformSnapshot(
@@ -1226,7 +1282,7 @@ class CodexAdapter(PlatformAdapter):
         # Sustituye el mensaje antiguo de límite cuando la cuota fue restaurada.
         if task is not None and status_reason == "usage_limit_restored":
             task = task.model_copy(update={"activity": status_message})
-        return PlatformSnapshot(
+        snapshot = PlatformSnapshot(
             platform_id=self.platform_id,
             display_name="OpenAI Codex",
             status=status,
@@ -1256,3 +1312,6 @@ class CodexAdapter(PlatformAdapter):
             task=task,
             recent_activity=list(reversed(active_state.activity)),
         )
+        if self._desktop_enabled and active_state.desktop_task:
+            snapshot._desktop_task = active_state.desktop_task.model_copy()
+        return snapshot

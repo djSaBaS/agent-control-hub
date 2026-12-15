@@ -31,7 +31,9 @@ _ADAPTER_FACTORIES: dict[str, Callable[[], PlatformAdapter]] = {
 }
 
 
-def build_adapter_selection(settings: ServiceSettings) -> AdapterSelection:
+def build_adapter_selection(
+    settings: ServiceSettings, *, desktop_enabled: bool = False
+) -> AdapterSelection:
     """Crea únicamente conectores habilitados para monitorización."""
 
     adapters: list[PlatformAdapter] = []
@@ -42,7 +44,9 @@ def build_adapter_selection(settings: ServiceSettings) -> AdapterSelection:
         factory = _ADAPTER_FACTORIES.get(platform_id)
         if factory is None:
             raise ValueError(f"Plataforma no soportada: {platform_id}")
-        if platform_id == "copilot":
+        if platform_id == "codex" and desktop_enabled:
+            adapters.append(CodexAdapter(desktop_enabled=True))
+        elif platform_id == "copilot":
             adapters.append(CopilotAdapter(usage_file=platform_settings.copilot_usage_file))
         elif platform_id == "antigravity":
             adapters.append(AntigravityAdapter(platform_settings.antigravity_cli_path))

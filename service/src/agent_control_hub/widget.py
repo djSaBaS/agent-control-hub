@@ -9,13 +9,16 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from time import monotonic
 from tkinter import font, ttk
 from typing import Any, Literal
 
+from agent_control_hub import __version__
 from agent_control_hub import widget_style as s
 from agent_control_hub.models import DeviceSnapshot, PlatformSnapshot
+from agent_control_hub.widget_capture import WidgetCapture
 from agent_control_hub.widget_desktop import WorkArea, absolute_geometry, work_area
 from agent_control_hub.widget_preferences import (
     OPTIONAL_PROVIDERS,
@@ -39,7 +42,7 @@ def default_snapshot_path() -> Path:
     return application_data() / "viewer" / "snapshot.json"
 
 
-def load_snapshot(path: Path) -> DeviceSnapshot | None:
+def load_capture(path: Path) -> WidgetCapture | None:
     """Limita el archivo y valida su esquema; conserva el anterior si es inválido."""
 
     try:
@@ -47,9 +50,18 @@ def load_snapshot(path: Path) -> DeviceSnapshot | None:
             raw = handle.read(MAX_FILE_BYTES + 1)
         if len(raw) > MAX_FILE_BYTES:
             return None
-        return DeviceSnapshot.model_validate_json(raw)
+        try:
+            return WidgetCapture.model_validate_json(raw)
+        except ValueError:
+            # Existing external snapshots are still supported, without private detail.
+            return WidgetCapture(snapshot=DeviceSnapshot.model_validate_json(raw))
     except (OSError, ValueError):
         return None
+
+
+def load_snapshot(path: Path) -> DeviceSnapshot | None:
+    capture = load_capture(path)
+    return capture.snapshot if capture else None
 
 
 class Widget:
@@ -76,7 +88,8 @@ class Widget:
         self.pool = ThreadPoolExecutor(max_workers=2)
         self._demo = demo
         self._presence_result: Future[frozenset[str] | None] | None = None
-        self._snapshot_result: Future[DeviceSnapshot | None] | None = None
+        self._snapshot_result: Future[WidgetCapture | None] | None = None
+        self._capture: WidgetCapture | None = None
         self._metrics_result: Future[tuple[PlatformSnapshot, ...]] | None = None
         self._metrics: tuple[PlatformSnapshot, ...] = ()
         self._next_presence = 0.0
@@ -88,6 +101,7 @@ class Widget:
         self.list_visible = True
         self._layout_pending = False
         self._inner_width = 0
+        self._card_order: tuple[str, ...] = ()
         self._scroll_region: tuple[int, int, int, int] | None = None
         self._placement: tuple[int, int, int, int] | None = None
         self.drag_origin = (0, 0)
@@ -142,7 +156,9 @@ class Widget:
         self.fold.pack(side="right")
         self.pin = button(head, "Fijado", self.toggle_pin, "Activar o quitar Siempre visible")
         self.pin.pack(side="right", padx=(0, m.px(4)))
-        settings = button(head, "⚙", self.open_settings, "Configurar aplicaciones y avisos")
+        settings = button(
+            head, "Ajustes", self.open_settings, "Configurar aplicaciones y avisos", size=8
+        )
         settings.pack(side="right", padx=(0, m.px(4)))
         self.count = label(head, bg=s.BG, fg=s.MUTED, size=8)
         self.count.pack(side="left")
@@ -156,7 +172,13 @@ class Widget:
         m = self.metrics
         self.body = tk.Frame(self.root, bg=s.BG, padx=m.px(9))
         self.notice = label(self.body, bg=s.BG, fg=s.YELLOW, bold=True)
-        self.viewport = tk.Canvas(self.body, bg=s.BG, bd=0, highlightthickness=0, height=1, width=1)
+        self.canvas_box = tk.Frame(self.body, bg=s.BG)
+        self.canvas_box.grid_columnconfigure(0, weight=1)
+        self.canvas_box.grid_columnconfigure(1, minsize=m.px(16))
+        self.viewport = tk.Canvas(
+            self.canvas_box, bg=s.BG, bd=0, highlightthickness=0, height=1, width=1
+        )
+        self.viewport.grid(row=0, column=0, sticky="ew")
         ttk_style = ttk.Style(self.root)
         ttk_style.theme_use("clam")
         ttk_style.configure(
@@ -170,7 +192,7 @@ class Widget:
             arrowsize=m.px(8),
         )
         self.scroll = ttk.Scrollbar(
-            self.body,
+            self.canvas_box,
             orient="vertical",
             command=self.viewport.yview,
             style="Widget.Vertical.TScrollbar",
@@ -208,10 +230,13 @@ class Widget:
         """Las lecturas se ejecutan fuera del hilo de Tk, con una en vuelo por fuente."""
 
         if self._snapshot_result is not None and self._snapshot_result.done():
-            self.snapshot = self._snapshot_result.result() or self.snapshot
+            capture = self._snapshot_result.result()
+            if capture:
+                self._capture = capture
+                self.snapshot = capture.snapshot
             self._snapshot_result = None
         if self._snapshot_result is None and self.worker_error is None:
-            self._snapshot_result = self.pool.submit(load_snapshot, self.path)
+            self._snapshot_result = self.pool.submit(load_capture, self.path)
         if self._presence_result is not None and self._presence_result.done():
             self.processes = self._presence_result.result()
             self._presence_result = None
@@ -263,6 +288,7 @@ class Widget:
             frozenset(row.platform_id for row in self._metrics),
             extras,
             show_statusline_cards=not self._demo,
+            codex_detail=self._capture.codex if self._capture else None,
         )
         if self.model is not None and self.model.all_closed != model.all_closed:
             self.list_override = None
@@ -305,14 +331,14 @@ class Widget:
         if model.warning:
             self.notice.configure(text=model.warning)
             if not self.notice.winfo_manager():
-                if self.viewport.winfo_manager():
-                    self.notice.pack(fill="x", pady=(1, m.px(6)), before=self.viewport)
+                if self.canvas_box.winfo_manager():
+                    self.notice.pack(fill="x", pady=(1, m.px(6)), before=self.canvas_box)
                 else:
                     self.notice.pack(fill="x", pady=(1, m.px(6)))
         elif self.notice.winfo_manager():
             self.notice.pack_forget()
-        if not self.viewport.winfo_manager():
-            self.viewport.pack(side="left", fill="x", expand=True)
+        if not self.canvas_box.winfo_manager():
+            self.canvas_box.pack(fill="x")
         keys = [card.key for card in model.cards]
         for key in list(self.cards):
             if key not in keys:
@@ -325,6 +351,10 @@ class Widget:
                 card.pack(fill="x", pady=(0, m.px(6)))
                 self.cards[item.key] = card
             card.apply(item, item.key in expanded, show_status=not model.all_closed)
+        if tuple(keys) != self._card_order:
+            self._card_order = tuple(keys)
+            for current, following in pairwise(keys):
+                self.cards[following].pack_configure(after=self.cards[current])
         self.global_details.configure(
             text="Contraer detalles" if keys and set(keys) <= expanded else "Ver detalles",
             state="normal" if keys else "disabled",
@@ -376,6 +406,7 @@ class Widget:
         if self.snapshot:
             names.update({item.platform_id: item.display_name for item in self.snapshot.platforms})
             choices.update(dict.fromkeys(names))
+        ttk.Label(group, text=f"Widget {__version__}").pack(anchor="w", pady=(0, 7))
         ttk.Label(group, text="Aplicaciones visibles").pack(anchor="w", pady=(0, 5))
         values = {}
         for key in choices:
@@ -444,14 +475,18 @@ class Widget:
         if self.list_visible:
             if int(self.viewport.cget("height")) != view_height:
                 self.viewport.configure(height=view_height)
-            region = (0, 0, width, rows)
+            region = (0, 0, self._inner_width, rows)
             if self._scroll_region != region:
+                # The old offset can be below the new content after rows shrink.
+                previous_rows = self._scroll_region[3] if self._scroll_region else 0
+                top = self.viewport.yview()[0] * previous_rows
                 self._scroll_region = region
                 self.viewport.configure(scrollregion=region)
+                self.viewport.yview_moveto(min(top, max(0, rows - view_height)) / rows)
             if rows > limit and not self.scroll.winfo_manager():
-                self.scroll.pack(side="right", fill="y", before=self.viewport)
+                self.scroll.grid(row=0, column=1, sticky="ns")
             elif rows <= limit and self.scroll.winfo_manager():
-                self.scroll.pack_forget()
+                self.scroll.grid_remove()
                 self.viewport.yview_moveto(0)
         height = self.header.winfo_reqheight()
         if self.list_visible:
@@ -487,6 +522,8 @@ class Widget:
     def toggle_all(self) -> None:
         keys, expanded = set(self.cards), self._active_details()
         if keys <= expanded:
+            # Return to the top immediately, not at the next snapshot refresh.
+            self.viewport.yview_moveto(0)
             expanded.difference_update(keys)
         else:
             expanded.update(keys)

@@ -122,9 +122,10 @@ def test_copilot_keeps_month_separate_and_disconnection_in_details() -> None:
     platform.platform_id = "copilot"
     platform.monthly_remaining_pct = 84
     platform.status_message = "Comprueba SDK y sesión"
+    platform.status = AgentState.ERROR
     card = make_dashboard(snapshot, NOW).cards[0]
     assert card.quotas == (Quota("Mes", 84),)
-    assert ("Diagnóstico", "Comprueba SDK y sesión") in card.details
+    assert card.warning == "Comprueba SDK y sesión" and card.warning_color == style.RED
 
 
 def test_markdown_and_system_notification_are_not_rendered_as_objectives() -> None:
@@ -166,7 +167,7 @@ def test_gemini_stale_value_has_no_bar_or_reset_warning() -> None:
     card = make_dashboard(snapshot, NOW).cards[0]
     assert card.quotas == () and card.warning == ""
     assert card.quota_message == "Última lectura (antigua): Semana 94%"
-    assert "Antigravity no respondió a tiempo." in dict(card.details)["Diagnóstico"]
+    assert "Antigravity no respondió a tiempo." in dict(card.details)["Aviso"]
 
 
 def test_hermes_indicates_provider_instead_of_inventing_quota() -> None:
@@ -178,4 +179,48 @@ def test_hermes_indicates_provider_instead_of_inventing_quota() -> None:
     card = make_dashboard(snapshot, NOW).cards[0]
     assert card.quotas == ()
     assert "Nous" in card.quota_message and "/usage" in card.quota_message
-    assert dict(card.details)["Proveedor"] == "nous"
+    assert "Proveedor: nous" in card.log
+
+
+def test_work_summary_and_technical_log_stay_separate() -> None:
+    from agent_control_hub.models import ActivityItem, DesktopTaskDetails, UsageBreakdown
+
+    snapshot = sample()
+    p = snapshot.platforms[0]
+    p.task = TaskInfo(
+        status=AgentState.WORKING,
+        activity="No debe salir el argumento",
+        last_result="Resultado anterior",
+        pending="Pendiente anterior",
+    )
+    p.recent_activity = [
+        ActivityItem(
+            activity_type="tool",
+            label="Ejecutando comando",
+            summary="No debe salir el argumento",
+            status=AgentState.WORKING,
+            timestamp=NOW,
+        ),
+        ActivityItem(
+            activity_type="tool_result",
+            label="Herramienta completada: exec_command",
+            summary="Código de salida 0",
+            status=AgentState.COMPLETED,
+            timestamp=NOW - timedelta(seconds=10),
+        ),
+    ]
+    p.usage = UsageBreakdown(context_used_percent_estimated=37)
+    d = make_dashboard(
+        snapshot, NOW, codex_detail=DesktopTaskDetails(result="# Respuesta\nFinal", workdir="/test")
+    ).cards[0]
+    assert dict(d.details) == {"Proyecto": "demo", "Actividad": "Ejecutando comando"}
+    assert d.result == "# Respuesta\nFinal" and d.result_note == ""
+    assert "exec_command" in d.log and "salida 0" in d.log and "/test" in d.log
+    assert "No debe salir" not in d.log
+    assert d.context is not None and d.context.percent == 37 and d.context.is_context
+    p.task.status = AgentState.COMPLETED
+    d = make_dashboard(snapshot, NOW).cards[0]
+    assert dict(d.details).get("Último resultado") == "Resultado anterior"
+    assert dict(d.details).get("Pendiente") == "Pendiente anterior"
+    assert "Actividad" not in dict(d.details)
+    assert "Resumen disponible" in d.result_note

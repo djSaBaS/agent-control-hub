@@ -187,3 +187,47 @@ def test_selected_apps_are_visible_without_a_statusline_and_demo_is_isolated(
         assert prefs.read_bytes() == original
     finally:
         root.destroy()
+
+
+def test_contracting_details_at_bottom_resets_canvas_before_next_refresh(tmp_path: Path) -> None:
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get("WIDGET_REQUIRE_DISPLAY") == "1":
+            pytest.fail("No se pudo abrir la pantalla virtual del CI")
+        pytest.skip("Tk no dispone de un escritorio para la prueba gráfica")
+    try:
+        widget = Widget(root, tmp_path / "snapshot.json", tmp_path / "settings.json")
+        widget.preferences.height = 160
+        widget.snapshot = DeviceSnapshot(
+            generated_at=datetime.now(UTC),
+            platforms=[
+                PlatformSnapshot(
+                    platform_id=f"test-{index}",
+                    display_name=f"Agente {index}",
+                    status=AgentState.COMPLETED,
+                    task=TaskInfo(
+                        status=AgentState.COMPLETED,
+                        last_result="El resultado tiene información adicional.",
+                        pending="Confirmar el resultado.",
+                        last_activity_at=datetime.now(UTC),
+                    ),
+                )
+                for index in range(6)
+            ],
+        )
+        widget.draw()
+        root.update()
+        compact_width = widget.viewport.winfo_width()
+        widget.global_details.invoke()
+        root.update()
+        widget.viewport.yview_moveto(1)
+        assert widget.viewport.yview()[0] > 0
+        widget.global_details.invoke()
+        assert widget.viewport.yview()[0] == 0
+        root.update_idletasks()
+        assert widget.viewport.yview()[0] == 0
+        assert widget.viewport.winfo_width() == compact_width
+        assert not any(card.expanded for card in widget.cards.values())
+    finally:
+        root.destroy()

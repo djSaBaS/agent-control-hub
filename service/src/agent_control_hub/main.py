@@ -17,6 +17,7 @@ from agent_control_hub.models import DeviceSnapshot
 from agent_control_hub.protocol import encode_snapshot
 from agent_control_hub.snapshot_service import SnapshotService
 from agent_control_hub.transports import SerialTransport
+from agent_control_hub.widget_capture import WidgetCapture
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Archivo JSON que se actualizará de forma atómica en cada captura.",
     )
+    parser.add_argument("--widget-output", type=Path, help=argparse.SUPPRESS)
     parser.add_argument(
         "--once",
         action="store_true",
@@ -123,7 +125,14 @@ def main(args: argparse.Namespace) -> int:
     """Ejecuta una captura única o un bucle de transmisión."""
 
     settings = load_settings(args.config)
-    selection = _build_mock_selection() if args.mock else build_adapter_selection(settings)
+    widget_output = getattr(args, "widget_output", None)
+    if widget_output and (args.output or args.port or not getattr(args, "quiet", False)):
+        raise ValueError("La captura privada del widget requiere modo silencioso y exclusivo.")
+    selection = (
+        _build_mock_selection()
+        if args.mock
+        else build_adapter_selection(settings, desktop_enabled=widget_output is not None)
+    )
     service = SnapshotService(
         selection.adapters,
         visible_platform_ids=selection.visible_platform_ids,
@@ -148,6 +157,9 @@ def main(args: argparse.Namespace) -> int:
             notification_sink.dispatch(snapshot.alerts)
             # Codifica el mismo modelo que reciben web y dispositivo físico.
             payload = encode_snapshot(snapshot)
+            if widget_output:
+                capture = WidgetCapture.from_snapshot(snapshot)
+                write_snapshot_file(widget_output, capture.model_dump_json().encode())
             if transport is not None:
                 transport.send(payload)
             if args.output is not None and not write_snapshot_file(args.output, payload):

@@ -14,6 +14,27 @@ mientras la fuente siga devolviendo una lectura vigente.
 - **Sin dato:** no se completa con estimaciones de coste ni con tokens acumulados.
   El porcentaje de contexto de Codex, donde esté disponible, se etiqueta como estimado.
 
+## Cuota, resultado y log
+
+- La cuota disponible y el contexto ocupado son barras independientes. El reinicio
+  se muestra junto a su ventana; la hora de actualización está en su tooltip.
+- En **Ver detalles**, una tarea activa muestra actividad; una parada muestra
+  resumen y pendiente. **Ver resultado** abre la última respuesta final de Codex
+  que la fuente haya publicado, con Markdown básico y copia por acción explícita.
+  El texto local se sanea y se limita a 16.000 caracteres. Si solo hay un resumen,
+  el lector lo indica en vez de llamarlo respuesta completa.
+- **Último log** separa la actividad cronológica de las herramientas del resultado.
+  Incluye código de salida, modelo, ruta local y tokens de la última petición
+  solo cuando se conocen. No guarda argumentos en bruto, razonamiento ni stderr.
+  No confunde tokens de la última petición con el total de todo el turno.
+- La captura ampliada se escribe en la carpeta temporal privada del widget y
+  se borra al salir normalmente. No se envía al visor web ni al dispositivo USB.
+  **Ajustes** indica la versión que se está ejecutando. Cierra instancias antiguas
+  antes de probar otro ZIP; el lanzador usa el código de su propia carpeta.
+  Desde la raíz, también puedes comprobarla en PowerShell:
+  `& .\service\.venv-widget\Scripts\python.exe .\scripts\run-widget.pyw --version`.
+  La casilla de Claude o Qwen no instala su CLI ni activa su línea de estado.
+
 ## Claude Code y Qwen Code (opcional)
 
 Marcar la casilla solo muestra la tarjeta: no activa la recogida de datos.

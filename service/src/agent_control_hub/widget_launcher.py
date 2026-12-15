@@ -22,7 +22,14 @@ def config_for(service: Path, personal_dir: Path) -> Path:
 def worker_args(python: Path, snapshot: Path, *, config: Path | None, demo: bool) -> list[str]:
     """La demo no toca configuración ni sesiones reales."""
 
-    args = [str(python), "-m", "agent_control_hub.main", "--output", str(snapshot), "--quiet"]
+    args = [
+        str(python),
+        "-m",
+        "agent_control_hub.main",
+        "--widget-output",
+        str(snapshot),
+        "--quiet",
+    ]
     if demo:
         args.append("--mock")
     elif config is not None:
@@ -46,6 +53,9 @@ def run(repo_root: Path) -> None:
     """Abre el panel desde .pyw en Windows o Terminal en macOS."""
 
     parser = argparse.ArgumentParser(description="Inicia el widget de Agent Control Hub.")
+    from agent_control_hub import __version__
+
+    parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--demo", action="store_true", help="Solo datos simulados.")
     demo = parser.parse_args().demo
     root = tk.Tk()
@@ -64,9 +74,12 @@ def run(repo_root: Path) -> None:
                 cwd=service,
                 # Old configurations may still export this key. Do not pass it on.
                 env={
-                    key: value
-                    for key, value in os.environ.items()
-                    if key.upper() != "RUNWAYML_API_SECRET"
+                    **{
+                        key: value
+                        for key, value in os.environ.items()
+                        if key.upper() not in {"RUNWAYML_API_SECRET", "PYTHONPATH"}
+                    },
+                    "PYTHONPATH": str(service / "src"),
                 },
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,

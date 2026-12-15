@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from agent_control_hub import widget_style as style
-from agent_control_hub.models import AgentState, DeviceSnapshot, PlatformSnapshot
+from agent_control_hub.models import (
+    AgentState,
+    DesktopTaskDetails,
+    DeviceSnapshot,
+    PlatformSnapshot,
+)
 from agent_control_hub.widget_preferences import OPTIONAL_PROVIDERS
 from agent_control_hub.widget_presence import application_is_open
 from agent_control_hub.widget_statusline import NAMES
@@ -48,9 +53,16 @@ def clean_text(value: str | None) -> str:
 def markdown_spans(value: str) -> tuple[tuple[str, str], ...]:
     """Solo tipografía básica. Enlaces son texto; HTML y código nunca se ejecutan."""
 
-    text = _LINK.sub(r"\1", clean_text(value))
     spans: list[tuple[str, str]] = []
-    for line in text.splitlines(keepends=True):
+    in_code = False
+    for line in clean_text(value).splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            spans.append((line, "code"))
+            continue
+        line = _LINK.sub(r"\1", line)
         if line.startswith("#") and re.match(r"^#{1,6}\s", line):
             spans.append(
                 (line.lstrip("# ").rstrip("\n") + ("\n" if line.endswith("\n") else ""), "bold")
@@ -90,6 +102,9 @@ def local_time(value: datetime | None) -> str:
 class Quota:
     label: str
     percent: float
+    reset: str = ""
+    updated: str = ""
+    is_context: bool = False
 
     @property
     def amount(self) -> str:
@@ -98,6 +113,8 @@ class Quota:
 
     @property
     def color(self) -> str:
+        if self.is_context:
+            return style.YELLOW if self.percent >= 80 else style.BLUE
         return next((color for floor, color in CAPACITY_COLORS if self.percent > floor), style.RED)
 
 
@@ -115,6 +132,10 @@ class CardView:
     result: str
     severity: int = 0
     track_presence: bool = True
+    context: Quota | None = None
+    log: str = ""
+    result_note: str = ""
+    warning_color: str = style.YELLOW
 
 
 @dataclass(frozen=True)
@@ -137,29 +158,40 @@ class Dashboard:
         return bool(desktop) and not self.warning and all(c.present is False for c in desktop)
 
 
-def _quotas(platform: PlatformSnapshot) -> tuple[Quota, ...]:
+def short_time(value: datetime | None, now: datetime) -> str:
+    if value is None or value.tzinfo is None:
+        return ""
+    local = value.astimezone()
+    return local.strftime("%H:%M" if local.date() == now.astimezone().date() else "%d/%m %H:%M")
+
+
+def _quotas(platform: PlatformSnapshot, now: datetime) -> tuple[Quota, ...]:
+    def reset(value: datetime | None) -> str:
+        return short_time(value, now) if value and value.tzinfo and value > now else ""
+
     if platform.platform_id == "copilot":
-        return (
-            ()
-            if platform.monthly_remaining_pct is None
-            else (Quota("Mes", platform.monthly_remaining_pct),)
-        )
-    rolling: float | None
-    weekly: float | None
+        percent = platform.monthly_remaining_pct
+        return () if percent is None else (Quota("Mes", percent, reset(platform.next_reset_at)),)
     limits = platform.rate_limits
     if limits is None:
-        rolling = platform.rolling_remaining_pct
-        weekly = platform.weekly_remaining_pct
-    else:
-        rolling = limits.primary.remaining_percent if limits.primary else None
-        weekly = limits.secondary.remaining_percent if limits.secondary else None
-    # Name the window from explicit metadata, not from assumptions about a provider.
-    duration = limits.primary.window_minutes if limits and limits.primary else None
-    primary = f"{duration // 60} h" if duration and duration % 60 == 0 else "Ventana"
+        weekly_reset = platform.next_reset_at if platform.platform_id == "antigravity" else None
+        return tuple(
+            Quota(label, value, reset(when))
+            for label, value, when in (
+                ("Ventana", platform.rolling_remaining_pct, None),
+                ("Semana", platform.weekly_remaining_pct, weekly_reset),
+            )
+            if value is not None
+        )
+    primary, secondary = limits.primary, limits.secondary
+    duration = primary.window_minutes if primary else None
+    label = f"{duration // 60} h" if duration and duration % 60 == 0 else "Ventana"
     return tuple(
-        Quota(label, value)
-        for label, value in ((primary, rolling), ("Semana", weekly))
-        if value is not None
+        Quota(
+            name, window.remaining_percent, reset(window.resets_at), local_time(limits.updated_at)
+        )
+        for name, window in ((label, primary), ("Semana", secondary))
+        if window is not None
     )
 
 
@@ -181,38 +213,84 @@ def _reset_warning(platform: PlatformSnapshot, now: datetime) -> str:
 
 
 def _details(
-    platform: PlatformSnapshot, present: bool | None, stale: bool, exhausted: bool
+    platform: PlatformSnapshot, now: datetime, final: str | None = None
 ) -> tuple[tuple[str, str], ...]:
     task = platform.task
-    runtime = platform.runtime
-    limits = platform.rate_limits
-    result = clean_text(task.last_result if task else "")
-    fields = [
-        ("Aplicación", PRESENCE[present]),
+    state = task.status if task else platform.status
+    warning = (
+        state in {AgentState.ERROR, AgentState.OFFLINE, AgentState.WAITING}
+        or platform.status_reason == "quota_stale"
+    )
+    fields: list[tuple[str, str | None]] = [
         ("Proyecto", platform.project.display_name if platform.project else None),
-        ("Modelo", platform.session.model_name if platform.session else None),
-        ("Proveedor", platform.session.model_provider if platform.session else None),
-        ("Objetivo", task.objective if task else None),
-        ("Actividad", task.activity if task else None),
-        ("Último resultado", result),
-        ("Pendiente", task.pending if task else None),
-        ("Conexión", runtime.gateway_status if runtime else None),
-        ("Diagnóstico", platform.status_message),
-        ("Reinicio", local_time(platform.next_reset_at) if not stale and not exhausted else ""),
-        ("Cuota actualizada", local_time(limits.updated_at) if limits else ""),
-        ("Última actividad", local_time(task.last_activity_at) if task else ""),
     ]
-    clean = [(name, text) for name, value in fields if (text := preview(value))]
-    # El evento más reciente de cada texto se muestra solo una vez.
-    seen: set[str] = set()
-    for event in platform.recent_activity:
-        label = preview(event.summary or event.label, 85)
-        if label and label.casefold() not in seen:
-            clean.append(("Evento", label))
-            seen.add(label.casefold())
-        if len(seen) == 3:
-            break
-    return tuple(clean)
+    if warning:
+        fields.append(("Aviso", platform.status_message))
+    if task:
+        if state is AgentState.WORKING:
+            # When the latest event is a tool call, use its safe category, not raw arguments.
+            latest = next(iter(platform.recent_activity), None)
+            activity = latest.label if latest and latest.activity_type == "tool" else task.activity
+            if activity and re.match(r"^(?:const |await tools\.|tools\.)", activity):
+                activity = "Ejecutando una herramienta"
+            fields.append(("Actividad", activity))
+        else:
+            fields.append(("Último resultado", final or task.last_result))
+            if task.pending and task.pending != platform.status_message:
+                fields.append(("Pendiente", task.pending))
+    if platform.platform_id in {"claude", "qwen-code"} and not warning and platform.status_message:
+        fields.append(("Uso de sesión", platform.status_message))
+    last = (task.last_activity_at if task else None) or (
+        platform.session.last_activity_at if platform.session else None
+    )
+    fields.append(("Última actividad", short_time(last, now)))
+    return tuple((name, text) for name, value in fields if (text := preview(value, 118)))
+
+
+def _log(platform: PlatformSnapshot, desktop: DesktopTaskDetails | None) -> str:
+    # Private reader: no raw command arguments, output, or model reasoning.
+    lines: list[str] = []
+    if platform.session and platform.session.model_name:
+        lines.append(f"Modelo: {preview(platform.session.model_name, 160)}")
+    if platform.platform_id == "hermes" and platform.session and platform.session.model_provider:
+        lines.append(f"Proveedor: {preview(platform.session.model_provider)}")
+    if desktop and desktop.workdir:
+        lines.append(f"Directorio: {clean_text(desktop.workdir)}")
+    elif platform.project:
+        lines.append(f"Proyecto: {preview(platform.project.cwd_alias, 160)}")
+    if platform.rate_limits and (when := local_time(platform.rate_limits.updated_at)):
+        lines.append(f"Cuota actualizada: {when}")
+    request = platform.usage.last_request if platform.usage else None
+    if request:
+        lines.append(
+            f"Última petición: {request.input_tokens:,} entrada · {request.output_tokens:,} salida"
+            f" · {request.cached_input_tokens:,} caché"
+        )
+    events = [
+        event
+        for event in platform.recent_activity
+        if event.activity_type in {"tool", "tool_result", "patch", "task"}
+    ]
+    if events:
+        if lines:
+            lines.append("")
+        lines.append("Actividad reciente (sin argumentos ni salida en bruto)")
+    for event in sorted(events, key=lambda event: event.timestamp):
+        stamp = (
+            event.timestamp.astimezone().strftime("%d/%m %H:%M:%S")
+            if event.timestamp.tzinfo
+            else "Hora no disponible"
+        )
+        label = preview(event.label, 85)
+        if event.activity_type == "tool_result":
+            exit_code = re.match(r"^Código de salida (\d{1,8})\b", event.summary or "")
+            if exit_code:
+                label += f" · salida {exit_code.group(1)}"
+            elif event.status == AgentState.ERROR:
+                label += " · error registrado"
+        if label:
+            lines.append(f"[{stamp}] {label}")
+    return "\n".join(lines)
 
 
 def _quota_message(platform: PlatformSnapshot, available: bool) -> str:
@@ -260,9 +338,17 @@ def make_dashboard(
     optional_providers: tuple[str, ...] = (),
     *,
     show_statusline_cards: bool = False,
+    codex_detail: DesktopTaskDetails | None = None,
 ) -> Dashboard:
     if snapshot is None:
-        return Dashboard((), "Sin captura", worker_error or "Esperando datos del servicio…")
+        placeholders = tuple(
+            _statusline_placeholder(key, processes)
+            for key in ("claude", "qwen-code")
+            if show_statusline_cards and key not in hidden_agents
+        )
+        return Dashboard(
+            placeholders, "Sin captura", worker_error or "Esperando datos del servicio…"
+        )
     generated = snapshot.generated_at
     age = (now - generated.astimezone(UTC)).total_seconds()
     stale = age > STALE_SECONDS or age < -STALE_SECONDS
@@ -278,10 +364,10 @@ def make_dashboard(
             ((stale or worker_error) and platform.platform_id not in live_metric_ids)
             or (platform.rate_limits and platform.rate_limits.is_stale)
         )
-        quotas = _quotas(platform) if available else ()
+        quotas = _quotas(platform, now) if available else ()
         exhausted = any(quota.percent == 0 for quota in quotas)
         context = platform.usage.context_used_percent_estimated if platform.usage else None
-        context_text = ""
+        context_meter = None
         context_warning = ""
         # Never turn historical token totals or a closed session into a context alert.
         if (
@@ -294,9 +380,9 @@ def make_dashboard(
                 if platform.usage and platform.usage.context_estimation_method == "reported"
                 else "Contexto estimado"
             )
-            context_text = f"{prefix}: {round(context)}%"
+            context_meter = Quota("Contexto", context, updated=prefix, is_context=True)
             if context >= 80 and platform.platform_id == "hermes" and not quotas:
-                context_warning = f"{context_text} · {HERMES_CONTEXT_ACTION}"
+                context_warning = f"{prefix}: {round(context)}% · {HERMES_CONTEXT_ACTION}"
         warning_text = "\n".join(
             value
             for value in (_reset_warning(platform, now) if exhausted else "", context_warning)
@@ -305,13 +391,31 @@ def make_dashboard(
         if (
             show_statusline_cards
             and platform.platform_id in {"claude", "qwen-code"}
-            and not (quotas or context_text or (available and platform.status_message))
+            and not (quotas or context_meter or (available and platform.status_message))
         ):
             cards.append(_statusline_placeholder(platform.platform_id, processes))
             continue
-        details = _details(platform, present, not available, exhausted)
-        if context_text:
-            details += (("Contexto", context_text),)
+        private = codex_detail if platform.platform_id == "codex" else None
+        has_final = bool(private and private.result)
+        result = clean_text(
+            private.result
+            if has_final and private
+            else platform.task.last_result
+            if platform.task
+            else None
+        )
+        note = (
+            "La respuesta supera el límite local de 16.000 caracteres."
+            if has_final and private and private.result_truncated
+            else ""
+            if has_final
+            else "Resumen disponible. La fuente no entregó la respuesta íntegra."
+        )
+        details = _details(platform, now, result if has_final else None)
+        error = platform.status == AgentState.ERROR
+        if error and not warning_text:
+            warning_text = preview(platform.status_message, 118) or "El agente informó de un error."
+            details = tuple(row for row in details if row[0] != "Aviso")
         if available and platform.cost_today is not None:
             details += (("Coste observado hoy", f"{platform.cost_today:.4f} USD"),)
         status, color = STATUS.get(platform.status, ("Desconocido", style.MUTED))
@@ -330,8 +434,12 @@ def make_dashboard(
                 _quota_message(platform, bool(available)),
                 warning_text,
                 details,
-                clean_text(platform.task.last_result if platform.task else None),
+                result,
                 2 if exhausted else 1 if context_warning else 0,
+                context=context_meter,
+                log=_log(platform, private),
+                result_note=note,
+                warning_color=style.RED if error else style.YELLOW,
             )
         )
     if show_statusline_cards:

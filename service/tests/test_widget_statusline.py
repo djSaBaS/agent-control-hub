@@ -36,7 +36,7 @@ def test_claude_redacts_payload_and_expires_limits(
     dash = make_dashboard(DeviceSnapshot(generated_at=NOW, platforms=[platform]), NOW)
     assert dash.alert is not None and dash.alert.severity == 2
     assert "Cuota agotada" in dash.alert.warning and "/compact" not in dash.alert.warning
-    assert ("Diagnóstico", "Coste equivalente de la sesión: 0.0200 USD (no es un cargo)") in (
+    assert ("Uso de sesión", "Coste equivalente de la sesión: 0.0200 USD (no es un cargo)") in (
         dash.alert.details
     )
     hidden = make_dashboard(
@@ -100,7 +100,7 @@ def test_context_details_never_trigger_hermes_advice_on_other_apps(provider: str
     )
     view = make_dashboard(DeviceSnapshot(generated_at=NOW, platforms=[platform]), NOW)
     assert view.cards[0].warning == "" and view.alert is None
-    assert dict(view.cards[0].details)["Contexto"] == "Contexto: 99%"
+    assert view.cards[0].context is not None and view.cards[0].context.percent == 99
 
 
 @pytest.mark.parametrize("remaining", [0, 50])
@@ -149,6 +149,5 @@ def test_statusline_cli_to_widget_with_local_input(
     rows = widget_statusline.read_statuslines(now)
     snap = DeviceSnapshot(generated_at=now, platforms=list(rows))
     view = make_dashboard(snap, now, show_statusline_cards=True)
-    assert dict(next(c for c in view.cards if c.key == provider).details)["Contexto"] == (
-        "Contexto: 36%"
-    )
+    card = next(c for c in view.cards if c.key == provider)
+    assert card.context is not None and card.context.percent == 36

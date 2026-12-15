@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 
 class AgentState(StrEnum):
@@ -178,6 +178,15 @@ class AlertSnapshot(BaseModel):
     created_at: datetime
 
 
+class DesktopTaskDetails(BaseModel):
+    """Result used only by the local widget. Never part of the device protocol."""
+
+    model_config = ConfigDict(extra="forbid")
+    result: str | None = Field(default=None, max_length=16000)
+    result_truncated: bool = False
+    workdir: str | None = Field(default=None, max_length=512)
+
+
 class PlatformSnapshot(BaseModel):
     """Instantánea agregada de una plataforma completa."""
 
@@ -207,6 +216,7 @@ class PlatformSnapshot(BaseModel):
     task: TaskInfo | None = None
     runtime: PlatformRuntimeInfo | None = None
     recent_activity: list[ActivityItem] = Field(default_factory=list, max_length=20)
+    _desktop_task: DesktopTaskDetails | None = PrivateAttr(default=None)
 
 
 class DeviceSnapshot(BaseModel):
