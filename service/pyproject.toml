@@ -21,7 +21,7 @@ dependencies = [
 copilot = ["microsoft-copilot-sdk==2.0.9"]
 dev = [
   "mypy>=1.10,<2",
-  "pytest>=9.1.1,<10",
+  "pytest>=9.2.0,<10",
   "pytest-cov>=7.1.0,<8",
   "ruff>=0.5,<1",
   "types-pyserial>=3.5.0.20260712,<4"
